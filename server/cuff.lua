@@ -56,7 +56,16 @@ RegisterNetEvent("police_job:syncAgressiveCuff", function(target, angle, cuffTyp
     local src = source
     if not cuffCheck(src, target, cuffType) then return end
 
+    -- cuffCheck above refuses an officer who is already mid-cuff, so isCuffing is set
+    -- here, after the check, instead of on the officer's client before it fires this
+    -- event -- that order made every officer fail their own check.
+    local playerState = Player(src).state
+    playerState:set("isCuffing", true, true)
+
     local escaped = lib.callback.await("police_job:syncAgressiveCuff", target, angle, cuffType, heading)
+
+    playerState:set("isCuffing", false, true)
+
     if escaped then return end
 
     Player(target).state.handsUp = false

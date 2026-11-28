@@ -12,9 +12,13 @@ clocked on duty.
   below needs you to actually be on duty, and is re-checked server-side.
 - **Handcuffs and zipties**: normal cuffing when the target has their hands
   up, aggressive cuffing (with a skill check for the target to break free)
-  otherwise. Hands up is on `X` (tap to raise, hold to kneel).
+  otherwise. Hands up is on `X` (tap to raise, hold to kneel). A handcuffed
+  player cannot move at all and has to be escorted; a ziptied player can still
+  walk.
 - **Escort**: drag a cuffed player, place them in a vehicle, take them out.
-- **Search**: reports whether a cuffed or hands-up player is armed.
+- **Search**: the searched player gets a dialog to write down what they are
+  carrying, and whatever they write is shown to the officer, along with whether
+  the game can see a weapon in their hands.
 - **GSR test**: firing a gun leaves residue that fades after
   `clearGSR` minutes, or sooner in water.
 - **Evidence**: shots drop casings and projectiles that on-duty officers

@@ -1,5 +1,6 @@
 local isCuffed = false
 local currentCuffType = "cuffs"
+local searching = false
 local npwd = GetResourceState("npwd") == "started"
 
 local cuffSounds = {
@@ -185,6 +186,21 @@ local function setCuffed(enabled, angle, cuffType)
     if not model or not anim or not position then return end
 
     currentCuffType = cuffType
+
+    -- melee (140/141/142), aim (25) and vehicle steering (59) are blocked for both cuff
+    -- types. Real handcuffs pin the arms behind the back, so cuffs also take movement
+    -- away entirely; zipties are improvised restraints and leave the player able to walk,
+    -- which is the only behavioural difference between the two.
+    local disabledControls = { 140, 141, 142, 25, 59 }
+
+    if cuffType == "cuffs" then
+        -- 21 sprint, 22 jump, 30/31 analog move, 32-35 keyboard move
+        local noMovement = { 21, 22, 30, 31, 32, 33, 34, 35 }
+        for i = 1, #noMovement do
+            disabledControls[#disabledControls + 1] = noMovement[i]
+        end
+    end
+
     local pos, rot = position.pos, position.rot
     local state = Player(cache.serverId).state
     state:set("isCuffed", true, true)
@@ -194,6 +210,12 @@ local function setCuffed(enabled, angle, cuffType)
     if npwd then
         exports.npwd:setPhoneDisabled(true)
     end
+
+    -- CreateObject returns 0 for a model that isn't streamed in yet, so the cuffs prop
+    -- could silently fail to appear: registering the ytyp doesn't load the drawable.
+    -- pcall'd because lib.requestModel raises if the stream assets are missing, and
+    -- losing the prop is better than aborting the whole cuff.
+    pcall(lib.requestModel, model, 5000)
 
     local entity = CreateObject(model, 0, 0, 0, true, true, true)
     AttachEntityToEntity(entity, ped, GetPedBoneIndex(ped, 0x49D9), pos.x, pos.y, pos.z, rot.x, rot.y, rot.z, true, true, false, true, 1, true)
@@ -205,7 +227,7 @@ local function setCuffed(enabled, angle, cuffType)
     local preventExitVeh = false
     local sound = cuffSounds[currentCuffType]
 
-    if sound then
+    if sound and entity ~= 0 then
         CreateThread(function()
             while not DoesEntityExist(entity) do Wait(0) end
             Wait(500)
@@ -214,7 +236,7 @@ local function setCuffed(enabled, angle, cuffType)
     end
 
     CreateThread(function()
-        lib.disableControls:Add(140, 141, 142, 25, 59)
+        lib.disableControls:Add(disabledControls)
         disablePlayer(ped, anim.dict, anim.name)
 
         while isCuffed do
@@ -254,7 +276,7 @@ local function setCuffed(enabled, angle, cuffType)
             end
         end
 
-        lib.disableControls:Remove(140, 141, 142, 25, 59)
+        lib.disableControls:Remove(disabledControls)
         enablePlayer(ped, entity)
 
         lib.requestAnimDict("mp_arresting")
@@ -302,16 +324,27 @@ local function agressiveCuffPlayer(ped, targetPed, targetPlayer, cuffType, slot)
     local targetState = Player(targetPlayer).state
     if targetState.gettingCuffed or targetState.isCuffing or targetState.isCuffed then return end
 
-    local playerState = Player(cache.serverId).state
-    playerState:set("isCuffing", true, true)
-
+    -- isCuffing ("this officer is busy mid-cuff") is set by server/cuff.lua once it has
+    -- accepted the cuff. Setting it here instead meant the replicated value reached the
+    -- server ahead of this event, and the server's cuffCheck -- which refuses anyone who
+    -- is already cuffing -- then rejected every aggressive cuff the officer asked for.
     TriggerServerEvent("police_job:syncAgressiveCuff", targetPlayer, "back", cuffType, slot, heading)
     Wait(100)
 
     lib.requestAnimDict(dict)
     TaskPlayAnim(ped, dict, "cop_p2_back_left", 8.0, -8.0, 4000, 33, 0, false, false, false)
 
+    -- the server refuses the cuff when the officer is off duty, out of range, or the
+    -- target is already being cuffed, and then nothing ever sets gettingCuffed. Give up
+    -- instead of spinning here forever with the officer stuck in the cuffing animation.
+    local giveUpAt = GetGameTimer() + 3000
     while not targetState.gettingCuffed do
+        if GetGameTimer() > giveUpAt then
+            if IsEntityPlayingAnim(ped, dict, "cop_p2_back_left", 3) then
+                StopAnimTask(ped, dict, "cop_p2_back_left", 2.0)
+            end
+            return
+        end
         targetState = Player(targetPlayer).state
         Wait(10)
     end
@@ -324,7 +357,6 @@ local function agressiveCuffPlayer(ped, targetPed, targetPlayer, cuffType, slot)
     end
 
     DetachEntity(ped)
-    playerState:set("isCuffing", false, true)
 
     if IsEntityPlayingAnim(ped, dict, "cop_p2_back_left", 3) then
         StopAnimTask(ped, dict, "cop_p2_back_left", 2.0)
@@ -411,6 +443,41 @@ lib.callback.register("police_job:syncAgressiveCuff", function(angle, cuffType, 
     end
 
     return escaped
+end)
+
+--- Asks the player being searched to write down what they are carrying, and returns it
+--- to the officer. There is no inventory on this server, so the player themselves is the
+--- only source for what they have on them.
+lib.callback.register("police_job:searchPrompt", function(officerName)
+    local answered = false
+
+    -- someone who never touches the dialog would otherwise leave the officer waiting
+    -- until ox_lib's callback timeout errors out, so close it ourselves and answer empty.
+    SetTimeout((Config.searchTimeout or 30) * 1000, function()
+        if answered then return end
+        lib.closeInputDialog()
+    end)
+
+    local input = lib.inputDialog(locale("search_player"), {
+        {
+            type = "textarea",
+            label = locale("search_prompt_label"),
+            description = locale("search_prompt_description", officerName or "An officer"),
+            placeholder = locale("search_prompt_placeholder"),
+            autosize = true,
+            maxLength = 400
+        }
+    })
+
+    answered = true
+
+    local items = input and input[1]
+    if type(items) ~= "string" then return end
+
+    items = items:match("^%s*(.-)%s*$")
+    if items == "" then return end
+
+    return items
 end)
 
 RegisterNetEvent("police_job:syncNormalCuff", function(angle, cuffType)
@@ -551,19 +618,39 @@ exports.ox_target:addGlobalPlayer({
             return (state.isCuffed or state.handsUp) and Bridge.isOnDuty()
         end,
         onSelect = function(data)
-            local targetPlayer = GetPlayerServerId(NetworkGetPlayerIndexFromPed(data.entity))
-            if not targetPlayer then return end
+            if searching then return end
 
-            -- no inventory, just report if they're armed
+            local targetPlayer = GetPlayerServerId(NetworkGetPlayerIndexFromPed(data.entity))
+            if not targetPlayer or targetPlayer <= 0 then return end
+
+            -- what the game can see for itself, so a drawn weapon can't be left off the list
             local hasWeapon, weaponHash = GetCurrentPedWeapon(data.entity, true)
             local isArmed = hasWeapon and weaponHash ~= `WEAPON_UNARMED`
             local ammo = isArmed and GetAmmoInPedWeapon(data.entity, weaponHash) or 0
 
-            TriggerServerEvent("police_job:playerSearched", targetPlayer)
+            searching = true
+
             Bridge.notify({
                 title = locale("search_player"),
-                description = isArmed and locale("search_armed", ammo) or locale("search_unarmed"),
+                description = locale("search_waiting"),
                 type = "inform"
+            })
+
+            -- the server prompts the target and hands their answer back here. pcall'd
+            -- because ox_lib errors the awaiting thread if the callback ever times out.
+            local ok, items = pcall(lib.callback.await, "police_job:searchPlayer", false, targetPlayer)
+            searching = false
+
+            if not ok or type(items) ~= "string" then items = nil end
+
+            lib.alertDialog({
+                header = locale("search_player"),
+                content = ("%s\n\n%s"):format(
+                    items and locale("search_items", items) or locale("search_no_items"),
+                    isArmed and locale("search_armed", ammo) or locale("search_unarmed")
+                ),
+                centered = true,
+                size = "md"
             })
         end
     }

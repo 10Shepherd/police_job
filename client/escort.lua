@@ -3,9 +3,30 @@ local lastNearbySeatCheck = 0
 local nearBySeatStatus = false
 local openingDoor = false
 
--- GTA native, works because cuff.lua uses SetEnableHandcuffs
-local IsPedCuffed = IsPedCuffed
+local NativeIsPedCuffed = IsPedCuffed
 local IsEntityAttachedToEntity = IsEntityAttachedToEntity
+
+-- cuff.lua's SetEnableHandcuffs only ever runs on the cuffed player's own client, so the
+-- GTA native can read false here on the officer's client and the escort options would
+-- never show up. The replicated isCuffed state bag is what cuff.lua's own target options,
+-- client/jailing.lua and server/main.lua's escort check all go by, so use that first and
+-- keep the native as a fallback (it also covers cuffed NPCs in vehicle seats).
+local function IsPedCuffed(ped)
+    if not ped or ped == 0 then return false end
+
+    -- NetworkGetPlayerIndexFromPed returns a bogus index for a non-player ped, so confirm
+    -- the ped really belongs to that player before trusting it. Only natives this resource
+    -- already uses elsewhere, no ped-type native (NetworkIsPedAPlayer does not exist).
+    local player = NetworkGetPlayerIndexFromPed(ped)
+    if player and player ~= -1 and GetPlayerPed(player) == ped then
+        local serverId = GetPlayerServerId(player)
+        if serverId and serverId > 0 and Player(serverId).state.isCuffed then
+            return true
+        end
+    end
+
+    return NativeIsPedCuffed(ped)
+end
 
 function StopEscortPlayer(serverId, setIntoVeh, setIntoSeat)
     TriggerServerEvent('police_job:setPlayerEscort', serverId, false, setIntoVeh, setIntoSeat)

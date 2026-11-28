@@ -104,13 +104,36 @@ RegisterNetEvent("police_job:impoundVehicle", function(netId, impoundReclaimPric
     DeleteEntity(vehicle)
 end)
 
--- server event for other resources
-RegisterNetEvent("police_job:playerSearched", function(target)
+--- Searching a player. With no inventory on this server the searched player is asked to
+--- write down what they are carrying, and their answer is returned to the officer.
+--- Also fires police_job:searchedPlayer(officer, target, items) for other resources.
+lib.callback.register("police_job:searchPlayer", function(source, target)
     local src = source
     if not Bridge.isOnDuty(src) then return end
 
     target = tonumber(target)
-    if not target or not DoesPlayerExist(target) then return end
+    if not target or target == src or not DoesPlayerExist(target) then return end
 
-    TriggerEvent("police_job:searchedPlayer", src, target)
+    -- the same gate the ox_target option uses, re-checked server-side
+    local targetState = Player(target).state
+    if not targetState.isCuffed and not targetState.handsUp then return end
+
+    local distance = #(GetEntityCoords(GetPlayerPed(src)) - GetEntityCoords(GetPlayerPed(target)))
+    if distance > 5.0 then return end
+
+    -- pcall'd because ox_lib rejects the promise -- which errors this thread -- if the
+    -- target never answers or drops while the dialog is still open.
+    local ok, items = pcall(lib.callback.await, "police_job:searchPrompt", target, GetPlayerName(src))
+    if not ok or type(items) ~= "string" then items = nil end
+
+    if items then
+        -- the officer's client renders this in a markdown alert, so strip the characters
+        -- that would let a searched player plant a link or image in it, and cap the length
+        items = items:gsub("[%[%]<>]", ""):sub(1, 400)
+        if items:match("^%s*$") then items = nil end
+    end
+
+    TriggerEvent("police_job:searchedPlayer", src, target, items)
+
+    return items
 end)

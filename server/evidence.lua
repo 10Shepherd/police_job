@@ -86,7 +86,24 @@ local function resolveNodeCoords(node)
     if node.w then
         local entity = NetworkGetEntityFromNetworkId(node.w)
         if entity == 0 or not DoesEntityExist(entity) then return nil end
-        return GetOffsetFromEntityInWorldCoords(entity, node.x, node.y, node.z)
+
+        -- GetOffsetFromEntityInWorldCoords is a CLIENT native and does not exist in the
+        -- server runtime, so collecting evidence that was attached to an entity used to
+        -- error straight out of the collectEvidence handler. Same transform done by
+        -- hand: GTA's local axes for an entity at heading h are right = (cos h, sin h,
+        -- 0) and forward = (-sin h, cos h, 0), with z straight up.
+        -- Pitch and roll are ignored. They are zero for anything the right way up, and
+        -- the only thing this feeds is the 3.0m proximity check below, so even a rolled
+        -- car stays well inside the tolerance.
+        local pos = GetEntityCoords(entity)
+        local heading = math.rad(GetEntityHeading(entity))
+        local sin, cos = math.sin(heading), math.cos(heading)
+
+        return vector3(
+            pos.x + node.x * cos - node.y * sin,
+            pos.y + node.x * sin + node.y * cos,
+            pos.z + node.z
+        )
     end
     return node
 end

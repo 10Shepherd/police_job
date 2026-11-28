@@ -19,6 +19,11 @@ AddEventHandler("onClientResourceStart", function(resource)
     if resource ~= cache.resource then return end
     LocalPlayer.state:set('isCuffed', false, true)
     LocalPlayer.state:set('isEscorted', false, true)
+    -- these two are only ever true for the few seconds an aggressive cuff takes, so a
+    -- restart in the middle of one would otherwise leave the player flagged busy forever
+    -- and silently refuse every later cuff, hands up and duty change.
+    LocalPlayer.state:set('isCuffing', false, true)
+    LocalPlayer.state:set('gettingCuffed', false, true)
 end)
 
 exports.ox_target:addGlobalVehicle({

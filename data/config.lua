@@ -22,5 +22,9 @@ return {
     defaultImpoundPrice = 200, -- this should be within the max and min above.
 
     -- seconds between ACE group re-checks
-    permissionRefreshInterval = 30
+    permissionRefreshInterval = 30,
+
+    -- how long a searched player gets to fill in the "what are you carrying" dialog
+    -- before the search comes back empty, in seconds
+    searchTimeout = 30
 }

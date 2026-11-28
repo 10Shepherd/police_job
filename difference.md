@@ -65,10 +65,24 @@ Last updated: 2026-11-15
   None of them need an item.
 - **Evidence** no longer becomes an inventory item. Collecting it shows
   what was found and fires the server event `police_job:evidenceCollected`.
-- **Searching a player** no longer opens their inventory. It reports whether
-  they are armed and fires `police_job:searchedPlayer`.
+- **Searching a player** no longer opens their inventory. Instead the searched
+  player is given an input dialog to write down what they are carrying, and
+  their answer is returned to the officer together with whether a weapon is
+  visible in their hands. Fires
+  `police_job:searchedPlayer(officer, target, items)`. The old
+  `police_job:playerSearched` net event is replaced by the
+  `police_job:searchPlayer` callback, and `searchTimeout` in `data/config.lua`
+  sets how long the player has to answer.
 - **Impound** deletes the vehicle and fires `police_job:vehicleImpounded`
   (plate, reclaim price, model). Nothing is stored.
+
+### Restraints
+
+- **Handcuffs stop the player moving.** Sprint, jump and every movement control
+  are disabled for as long as they are cuffed, so a handcuffed suspect has to be
+  escorted or put in a vehicle to be moved. **Zipties leave movement alone**, so
+  a ziptied player can still walk. In the original both restraints behaved the
+  same and both let the player walk off on their own.
 
 ### Shot detection
 
