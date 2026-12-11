@@ -1,4 +1,7 @@
+local config = lib.load("data.config")
 local evidence = {}
+-- [coords] = os.time() the node was first recorded, for the sweep at the bottom
+local evidenceTime = {}
 local addEvidence = {}
 local clearEvidence = {}
 local evidenceMetadata = lib.load("data.evidence")
@@ -45,7 +48,17 @@ local function isValidNode(coords, items, pedCoords)
         end
     end
 
-    if coordsType == "vector3" and #(pedCoords - coords) > maxNodeDistance then return false end
+    if coordsType == "vector3" then
+        if #(pedCoords - coords) > maxNodeDistance then return false end
+    else
+        -- vector4 is an offset from the entity whose net id is in w. Only the vector3
+        -- case used to be distance-checked, so a client could attach evidence to any
+        -- networked entity anywhere on the map. The entity's own position is close
+        -- enough for a 100m gate (the offset is at most a vehicle's length).
+        local entity = NetworkGetEntityFromNetworkId(coords.w)
+        if entity == 0 or not DoesEntityExist(entity) then return false end
+        if #(pedCoords - GetEntityCoords(entity)) > maxNodeDistance then return false end
+    end
 
     return true
 end
@@ -74,6 +87,7 @@ RegisterServerEvent('police_job:distributeEvidence', function(nodes)
             lib.table.merge(evidence[coords], items)
         else
             evidence[coords] = items
+            evidenceTime[coords] = os.time()
             addEvidence[coords] = true
         end
 
@@ -129,6 +143,7 @@ RegisterServerEvent('police_job:collectEvidence', function(nodes)
 
         clearEvidence[coords] = true
         evidence[coords] = nil
+        evidenceTime[coords] = nil
 
         ::continue::
     end
@@ -152,4 +167,33 @@ RegisterServerEvent('police_job:collectEvidence', function(nodes)
         title = locale("evidence_collected"),
         description = table.concat(found, ", ")
     })
+end)
+
+--[[
+  Evidence used to live until somebody collected it, and nothing ever did for casings
+  dropped in the middle of nowhere. The table only grew -- for the whole uptime of the
+  server -- and every client that joined was sent all of it (police_job:requestEvidenceSync
+  above), which also means an ox_target zone per node on every one of their machines.
+
+  Nodes older than config.evidenceTTL are swept instead. They go through clearEvidence,
+  the same path a collected node takes, so clients drop their zones too. Set
+  config.evidenceTTL to 0 to keep the old forever behaviour.
+]]
+CreateThread(function()
+    while true do
+        Wait(300000) -- five minutes
+
+        local ttl = config.evidenceTTL or 0
+        if ttl > 0 then
+            local cutoff = os.time() - ttl
+
+            for coords, recordedAt in pairs(evidenceTime) do
+                if recordedAt < cutoff then
+                    evidence[coords] = nil
+                    evidenceTime[coords] = nil
+                    clearEvidence[coords] = true
+                end
+            end
+        end
+    end
 end)

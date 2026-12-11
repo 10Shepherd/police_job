@@ -12,15 +12,36 @@ MySQL.ready(function()
         )
     ]])
 
+    -- a failed query returns nil, and `#rows` on it used to raise straight out of
+    -- MySQL.ready -- which also skipped nothing else, but left no trace of why the
+    -- callsigns were all missing
     local rows = MySQL.query.await('SELECT identifier, callsign FROM police_callsigns')
+
+    if not rows then
+        return print("^1[police_job]^0 could not load police_callsigns; callsigns will fall back to player names.")
+    end
+
     for i = 1, #rows do
         callsigns[rows[i].identifier] = rows[i].callsign
     end
 end)
 
 local function getKey(src)
-    local discord = GetPlayerIdentifierByType(src, "discord")
-    return discord and ("discord:" .. discord) or ("license:" .. (GetPlayerIdentifierByType(src, "license") or ""))
+    return Bridge.getIdentifier(src)
+end
+
+--- A callsign is shown to every other officer -- in blip names (client/officerBlips.lua
+--- feeds it to AddTextComponentString) and in ps-dispatch -- so it gets the same
+--- treatment hwrp_rpchat gives a chat message: no ^1-style colour codes, no ~r~ text
+--- markup, no control characters or newlines, no runs of whitespace.
+---@param text string
+---@return string
+local function sanitise(text)
+    text = text:gsub("%^%d", "")
+    text = text:gsub("~[%a]%a?~", "")
+    text = text:gsub("%c", " ")
+    text = text:gsub("%s+", " ")
+    return text:match("^%s*(.-)%s*$") or ""
 end
 
 Callsigns = {}
@@ -41,7 +62,7 @@ RegisterNetEvent("police_job:setCallsign", function(rawText)
     end
 
     local key = getKey(src)
-    local text = type(rawText) == "string" and rawText:gsub("^%s+", ""):gsub("%s+$", "") or ""
+    local text = type(rawText) == "string" and sanitise(rawText) or ""
 
     if text == "" then
         callsigns[key] = nil
@@ -49,7 +70,9 @@ RegisterNetEvent("police_job:setCallsign", function(rawText)
         return Bridge.notify(src, { type = "success", description = locale("callsign_cleared") })
     end
 
-    if #text > 24 then
+    -- counted in characters, not bytes: the column is VARCHAR(24), i.e. 24 characters,
+    -- and `#text` rejected any non-ASCII callsign well before it reached that
+    if (utf8.len(text) or #text) > 24 then
         return Bridge.notify(src, { type = "error", description = locale("callsign_too_long") })
     end
 

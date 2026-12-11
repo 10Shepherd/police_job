@@ -28,7 +28,12 @@ lib.zones.poly({
 })
 
 RegisterNetEvent("police_job:sentencePlayer", function(setJailed)
+    -- Only the server may jail or release: a locally raised TriggerEvent arrives with
+    -- `source` as the empty string, while one from the server arrives as a number
+    -- (citizen/scripting/lua/scheduler.lua sets it from the event source), so this
+    -- drops anything another resource on this client raises.
     if source == "" then return end
+
     teleport(cache.ped, setJailed and data_jail.prisonCoords or data_jail.releaseCoords)
 end)
 

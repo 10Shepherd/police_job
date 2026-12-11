@@ -40,8 +40,50 @@ for i = 1, #trackedGroupList do
     ExecuteCommand(('add_ace %s %s allow'):format(group, group))
 end
 
+--- "Firstname Lastname" for a player, from the character selector.
+--- Soft dependency: nil when characterselector isn't running, or the player has no
+--- character selected yet (still on the select screen, or not finished loading), so
+--- callers fall back to GetPlayerName. Runs a MySQL query per call, so use it for
+--- one-off messages rather than anything per-frame.
+---@param src number
+---@return string?
+function bridge.getCharacterName(src)
+    if GetResourceState("characterselector") ~= "started" then return nil end
+
+    local ok, character = pcall(function()
+        return exports.characterselector:getActiveCharacter(src)
+    end)
+
+    if not ok or type(character) ~= "table" then return nil end
+
+    local name = ("%s %s"):format(character.firstname or "", character.lastname or ""):match("^%s*(.-)%s*$")
+
+    return name ~= "" and name or nil
+end
+
 function bridge.isOnDuty(src)
     return Player(src).state.onDuty == true
+end
+
+--- Stable per-person key for anything this resource persists (callsigns, jail
+--- sentences). Discord first so the same person keeps their row across licence
+--- changes, licence as the fallback.
+---
+--- server/callsigns.lua and server/jailing.lua each had their own copy of this, and
+--- both collapsed to the bare string "license:" when a player had neither identifier
+--- -- which is one shared key, i.e. those players would have read and written each
+--- other's callsign and jail time. The last resort is now per-source, so it is unique
+--- for the session even though it cannot persist past it.
+---@param src number
+---@return string
+function bridge.getIdentifier(src)
+    local discord = GetPlayerIdentifierByType(src, "discord")
+    if discord then return "discord:" .. discord end
+
+    local license = GetPlayerIdentifierByType(src, "license")
+    if license then return "license:" .. license end
+
+    return "src:" .. tostring(src)
 end
 
 -- clocking on is refused if the ACE check fails

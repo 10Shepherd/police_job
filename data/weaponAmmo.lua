@@ -1,4 +1,7 @@
--- weapon hash -> ammo type (see data/evidence.lua)
+-- weapon hash -> ammo type. Read by the shot detection in client/main.lua: a weapon
+-- listed here counts as 'fired' for the GSR test. The ammo type itself is no longer
+-- used for anything now that the evidence system is gone, but it is kept so add-on
+-- weapons stay easy to slot in.
 -- melee, throwables, launchers and energy weapons are left out
 -- calibers are approximate, change them if you want
 

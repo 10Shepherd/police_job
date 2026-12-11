@@ -34,7 +34,6 @@ shared_scripts {
 server_scripts {
     '@oxmysql/lib/MySQL.lua',
     'server/main.lua',
-    'server/evidence.lua',
     'server/cuff.lua',
     'server/duty.lua',
     'server/callsigns.lua',
@@ -44,9 +43,9 @@ server_scripts {
 
 client_scripts {
     'client/main.lua',
+    'client/attachments.lua',
     'client/cuff.lua',
     'client/escort.lua',
-    'client/evidence.lua',
     'client/gsr.lua',
     'client/duty.lua',
     'client/callsigns.lua',

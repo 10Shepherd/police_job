@@ -28,13 +28,126 @@ local function IsPedCuffed(ped)
     return NativeIsPedCuffed(ped)
 end
 
+--[[
+  The officer's own motion state, published for whoever they are dragging.
+
+  The suspect's client is the one that has to play their walk/run animation,
+  because only the owner of a ped can play an animation on it that the rest of
+  the server sees. It used to decide which one by reading IsPedWalking and
+  IsPedRunning on the officer's ped -- but a remote ped's motion state is
+  reconstructed from sync, so it arrives a network hop late and flickers
+  between walking and idle while the interpolation catches up. The animation it
+  picked then had to travel back, so the officer saw the suspect's legs answer
+  the officer's own movement two hops late: sliding along in an idle pose, then
+  moonwalking for a moment after the officer stopped. The suspect saw none of
+  it, because for them both halves were local -- which is exactly why only the
+  officer reported it.
+
+  An officer knows their own motion state exactly and at once. Publishing it
+  costs one replicated string per escorting officer, written only when the
+  state actually changes, and it removes a hop and all of the flicker. It is
+  also the same value for every client, so bystanders see the animation the
+  suspect's own client is playing rather than a third guess.
+]]
+local escortMovePublished = nil
+local escortMoveThread = false
+local escorting = false
+
+local function escortMoveOfPed(ped)
+    if IsPedRunning(ped) or IsPedSprinting(ped) then return "run" end
+    if IsPedWalking(ped) then return "walk" end
+    return "idle"
+end
+
+local function publishEscortMove(force)
+    local move = escortMoveOfPed(cache.ped)
+    if move == escortMovePublished and not force then return end
+
+    escortMovePublished = move
+    LocalPlayer.state:set("escortMove", move, true)
+end
+
+local function startEscortMove(serverId)
+    escorting = serverId
+    if escortMoveThread then return end
+
+    escortMoveThread = true
+    CreateThread(function()
+        publishEscortMove(true)
+
+        -- The server refuses an escort from an officer who is off duty or out of
+        -- range, and the suspect can be released by somebody else or disconnect,
+        -- none of which comes back here. The suspect's own isEscorted names the
+        -- officer holding them, so it is what says whether there is still anyone
+        -- to publish for; the grace period covers the hop before the first one
+        -- arrives.
+        local confirmBy = GetGameTimer() + 3000
+
+        while escorting do
+            Wait(50)
+            publishEscortMove()
+
+            if Player(escorting).state.isEscorted == cache.serverId then
+                confirmBy = GetGameTimer() + 3000
+            elseif GetGameTimer() > confirmBy then
+                break
+            end
+        end
+
+        escorting = false
+        escortMoveThread = false
+        escortMovePublished = nil
+        LocalPlayer.state:set("escortMove", nil, true)
+    end)
+end
+
 function StopEscortPlayer(serverId, setIntoVeh, setIntoSeat)
     TriggerServerEvent('police_job:setPlayerEscort', serverId, false, setIntoVeh, setIntoSeat)
     LocalPlayer.state.blockHandsUp = false
+    escorting = false
     StopAnimTask(cache.ped, "amb@world_human_drinking@coffee@female@base", "base", 2.0)
 end
 
 local function escortPlayer(ped, id, onlyAnim, exitVeh)
+    local serverId = nil
+
+    --[[
+      The ped is resolved to a player BEFORE anything is applied locally.
+
+      NetworkGetPlayerIndexFromPed gives a meaningless index for a ped that is not a
+      player, and the target options can hand one in: canInteractRemoveFromVeh
+      deliberately lets a cuffed NPC through (IsPedCuffed falls back to the native for
+      exactly that case). The server rejected the resulting server id, but by then this
+      client had already played the animation and set blockHandsUp, so the officer was
+      left holding nobody -- and unable to put their own hands up -- until they escorted
+      a real player.
+
+      onlyAnim is the restart/door-open path, which re-plays the animation for an escort
+      that is already running and never touches the id, so it skips the check.
+    ]]
+    if not onlyAnim then
+        if not id then
+            id = NetworkGetPlayerIndexFromPed(ped)
+        end
+
+        if not id or id == -1 or GetPlayerPed(id) ~= ped then
+            return lib.notify({
+                title = locale("escort_player"),
+                description = locale("cant_do_this"),
+                type = "error"
+            })
+        end
+
+        serverId = GetPlayerServerId(id)
+        if not serverId or serverId <= 0 then
+            return lib.notify({
+                title = locale("escort_player"),
+                description = locale("cant_do_this"),
+                type = "error"
+            })
+        end
+    end
+
     lib.requestAnimDict("amb@world_human_drinking@coffee@female@base")
     TaskPlayAnim(cache.ped, "amb@world_human_drinking@coffee@female@base", "base", 8.0, 8.0, -1, 50, 0, false, false, false)
 
@@ -42,11 +155,14 @@ local function escortPlayer(ped, id, onlyAnim, exitVeh)
 
     LocalPlayer.state.blockHandsUp = true
 
-    if not id then
-        id = NetworkGetPlayerIndexFromPed(ped)
-    end
+    local starting = not IsEntityAttachedToEntity(ped, cache.ped)
 
-    TriggerServerEvent('police_job:setPlayerEscort', GetPlayerServerId(id), not IsEntityAttachedToEntity(ped, cache.ped), false, false, exitVeh)
+    -- Publish from here rather than when the server answers: the suspect's
+    -- client needs a value to read the moment it is told to attach, and one
+    -- that is already correct if the officer is walking when they grab them.
+    if starting then startEscortMove(serverId) else escorting = false end
+
+    TriggerServerEvent('police_job:setPlayerEscort', serverId, starting, false, false, exitVeh)
 end
 
 local function nearbySeatVehicleCheck(ped)
@@ -186,6 +302,15 @@ exports.ox_target:addGlobalPlayer({
 })
 
 local isEscorted = playerState.isEscorted
+--- Bumped on every isEscorted change, so a loop below can tell it has been superseded.
+---
+--- isEscorted holds the escorting officer's server id, and it can go straight from one
+--- officer to another with no false in between -- a suspect handed over, or grabbed by
+--- a second officer. Both loops read the same `isEscorted`, so the old one kept running
+--- next to the new one: two per-frame threads re-asserting the attachment and tasking
+--- animations against each other, and whichever ended first published isEscorted =
+--- false and ended an escort that was still live.
+local escortGeneration = 0
 local AttachEntityToEntity = AttachEntityToEntity
 local IsPedWalking = IsPedWalking
 local IsEntityPlayingAnim = IsEntityPlayingAnim
@@ -194,45 +319,82 @@ local IsPedSprinting = IsPedSprinting
 local TaskPlayAnim = TaskPlayAnim
 local StopAnimTask = StopAnimTask
 
-local function setEscorted(serverId)
+--- What the officer dragging this player is doing, from the officer's own
+--- client where it is exact, falling back to their ped for the frames before
+--- the first value has replicated.
+local function escortMoveOf(serverId, officerPed)
+    local published = Player(serverId).state.escortMove
+    if published then return published end
+
+    return escortMoveOfPed(officerPed)
+end
+
+---@param serverId number the escorting officer
+---@param generation number the value of escortGeneration when this loop was started
+local function setEscorted(serverId, generation)
     local dict = 'anim@move_m@prisoner_cuffed'
     local dict2 = 'anim@move_m@trash'
 
-    while isEscorted do
+    -- Both dictionaries up front. Streaming them on the first transition stalled
+    -- this loop exactly when the officer started moving, which showed up as the
+    -- suspect being dragged along in the wrong animation for as long as the load
+    -- took.
+    lib.requestAnimDict(dict)
+    lib.requestAnimDict(dict2)
+
+    local move = nil
+
+    while isEscorted and generation == escortGeneration do
         local player = GetPlayerFromServerId(serverId)
         local ped = player > 0 and GetPlayerPed(player)
 
         if not ped then break end
 
-        if not IsEntityAttachedToEntity(cache.ped, ped) then
-            AttachEntityToEntity(cache.ped, ped, 11816, 0.38, 0.4, 0.0, 0.0, 0.0, 0.0, false, false, true, true, 2, true)
-        end
+        -- client/attachments.lua holds the parameters and applies this on every
+        -- client, which is what makes the officer see the suspect being dragged
+        -- rather than walking off on their own. This is the suspect's own
+        -- per-frame re-assert: anything that breaks the attachment on their
+        -- machine (a ragdoll, a vehicle) would otherwise leave them adrift until
+        -- the shared loop next comes round.
+        AssertPedAttachment(cache.serverId, 'escort', serverId)
 
-        if IsPedWalking(ped) then
+        local current = escortMoveOf(serverId, ped)
+
+        if current == 'walk' then
             if not IsEntityPlayingAnim(cache.ped, dict, 'walk', 3) then
-                lib.requestAnimDict(dict)
                 TaskPlayAnim(cache.ped, dict, 'walk', 8.0, -8, -1, 1, 0.0, false, false, false)
             end
-        elseif IsPedRunning(ped) or IsPedSprinting(ped) then
+        elseif current == 'run' then
             if not IsEntityPlayingAnim(cache.ped, dict2, 'run', 3) then
-                lib.requestAnimDict(dict2)
                 TaskPlayAnim(cache.ped, dict2, 'run', 8.0, -8, -1, 1, 0.0, false, false, false)
             end
-        else
+        elseif current ~= move then
+            -- Only on the transition. Calling these every frame while the officer
+            -- stands still re-issued a stop task 60 times a second.
             StopAnimTask(cache.ped, dict, 'walk', -8.0)
             StopAnimTask(cache.ped, dict2, 'run', -8.0)
         end
+
+        move = current
 
         Wait(0)
     end
 
     RemoveAnimDict(dict)
     RemoveAnimDict(dict2)
+
+    -- A superseded loop leaves the flag alone: the escort it was running is over, but
+    -- the one that replaced it is not.
+    if generation ~= escortGeneration then return end
+
     playerState:set('isEscorted', false, true)
 end
 
 AddStateBagChangeHandler('isEscorted', ('player:%s'):format(cache.serverId), function(_, _, value)
     isEscorted = value
+    escortGeneration = escortGeneration + 1
+
+    local generation = escortGeneration
 
     if IsEntityAttached(cache.ped) then
         DetachEntity(cache.ped, true, false)
@@ -240,11 +402,12 @@ AddStateBagChangeHandler('isEscorted', ('player:%s'):format(cache.serverId), fun
         StopAnimTask(cache.ped, 'anim@move_m@trash', 'run', -8.0)
     end
 
-    if value then setEscorted(value) end
+    if value then setEscorted(value, generation) end
 end)
 
 if isEscorted then
     CreateThread(function()
-        setEscorted(isEscorted)
+        escortGeneration = escortGeneration + 1
+        setEscorted(isEscorted, escortGeneration)
     end)
 end

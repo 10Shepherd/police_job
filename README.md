@@ -10,6 +10,8 @@ clocked on duty.
 - **Duty system**: clock on/off at a duty ped (`ox_target`) or with
   `/policeduty`. Holding the ACE group only lets you clock on; every action
   below needs you to actually be on duty, and is re-checked server-side.
+  Police and EMS duty are mutually exclusive: clocking on is refused while
+  `ambulance_job` has you on duty as a medic, and vice versa.
 - **Handcuffs and zipties**: normal cuffing when the target has their hands
   up, aggressive cuffing (with a skill check for the target to break free)
   otherwise. Hands up is on `X` (tap to raise, hold to kneel). A handcuffed
@@ -17,13 +19,13 @@ clocked on duty.
   walk.
 - **Escort**: drag a cuffed player, place them in a vehicle, take them out.
 - **Search**: the searched player gets a dialog to write down what they are
-  carrying, and whatever they write is shown to the officer, along with whether
-  the game can see a weapon in their hands.
+  carrying, and whatever they write is shown to the officer along with every
+  weapon found on them, holstered or in hand, with the rounds in each.
 - **GSR test**: firing a gun leaves residue that fades after
   `clearGSR` minutes, or sooner in water.
-- **Evidence**: shots drop casings and projectiles that on-duty officers
-  can collect.
-- **Impound**: removes a vehicle from the world.
+- **Impound**: removes a vehicle from the world, after one confirmation. Refused
+  while a player is sitting in it. The reclaim price is `defaultImpoundPrice` in
+  `data/config.lua`; the officer is not asked for a figure.
 - **Jail**: sentence a cuffed player for a number of minutes. Sentences
   persist in MySQL, survive reconnects and resource restarts, and leaving
   the prison grounds teleports the prisoner back.
@@ -70,12 +72,11 @@ first start.
 
 | File                    | What it controls                                                                                                                 |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `data/config.lua`       | Police ACE groups, duty command name, `/jail` and `/unjail` groups, GSR timers, impound price range, permission refresh interval |
+| `data/config.lua`       | Police ACE groups, duty command name, `/jail` and `/unjail` groups, GSR timers, impound reclaim price, permission refresh interval |
 | `data/dutyPeds.lua`     | Model and position of each duty ped                                                                                              |
 | `data/jail.lua`         | Prison/release coordinates, maximum sentence, escape zone, optional Discord webhook log                                          |
 | `data/officerBlips.lua` | Blip sprites, colour, update interval, who else receives officer positions                                                       |
-| `data/weaponAmmo.lua`   | Which weapons leave evidence, and of what calibre (add your add-on weapons here)                                                 |
-| `data/evidence.lua`     | Labels for each ammo type                                                                                                        |
+| `data/weaponAmmo.lua`   | Which weapons count as fired for the GSR test (add your add-on weapons here)                                                     |
 | `locales/en.json`       | All player-facing text                                                                                                           |
 
 ACE groups are re-checked every `permissionRefreshInterval` seconds, so a
@@ -117,8 +118,7 @@ server-side before letting anything actually happen.
 | Event                          | Arguments                         |
 | ------------------------------ | --------------------------------- |
 | `police_job:dutyChanged`       | `src, onDuty`                     |
-| `police_job:evidenceCollected` | `src, item, ammoType, count`      |
-| `police_job:searchedPlayer`    | `officerSrc, targetSrc`           |
+| `police_job:searchedPlayer`    | `officerSrc, targetSrc, items, weapons` |
 | `police_job:vehicleImpounded`  | `src, plate, reclaimPrice, model` |
 
 **State bags** on each player: `onDuty`, `isCuffed`, `cuffType`,
@@ -137,10 +137,12 @@ server-side before letting anything actually happen.
 
 ## Limitations
 
-- There's no inventory, so collected evidence and search results aren't
-  stored anywhere; hook the events above into an MDT if you want that.
+- There's no inventory, so search results aren't stored anywhere; hook the
+  events above into an MDT if you want that.
 - Impounded vehicles are deleted, not stored. Hook
   `police_job:vehicleImpounded` into a garage resource for a real impound lot.
+  Nothing collects the reclaim price either; it is passed along for whatever
+  does.
 - Cuff and GSR state is held in client-replicated state bags, so pair this
   with an anti-cheat if that matters on your server.
 - English locale only.

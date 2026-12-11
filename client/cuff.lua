@@ -1,6 +1,12 @@
 local isCuffed = false
 local currentCuffType = "cuffs"
 local searching = false
+
+-- Hashed once at load rather than on every search.
+local searchWeapons = {}
+for name, label in pairs(lib.load("data.searchWeapons")) do
+    searchWeapons[#searchWeapons + 1] = { hash = joaat(name), label = label }
+end
 local npwd = GetResourceState("npwd") == "started"
 
 local cuffSounds = {
@@ -46,6 +52,8 @@ local cuffInfo = {
 
 local handsUpStatus = false
 local holdingHands = false
+--- How long the hands-up key has to be held to kneel instead of just raising hands.
+local HANDS_UP_HOLD_MS = 2000
 local handsAnimType = "hu"
 local handsAnim = {
     hu = {
@@ -117,13 +125,18 @@ local function toggleHandsUp(status, animType)
             end
         end)
 
-        return RemoveAnimDict(anim.dict)
+        -- The dictionary is NOT released here any more. These animations loop for as
+        -- long as the player's hands are up, and letting go of the dict in the same
+        -- frame the task starts lets the game stream it back out mid-animation. It is
+        -- released on the way back down instead.
+        return
     end
 
     for _, anim in pairs(handsAnim) do
         if IsEntityPlayingAnim(ped, anim.dict, anim.name, 3) then
             StopAnimTask(ped, anim.dict, anim.name, 4.0)
         end
+        RemoveAnimDict(anim.dict)
     end
     DisablePlayerFiring(cache.playerId, false)
     lib.disableControls:Remove(140, 141, 142, 25, 24, 257)
@@ -131,13 +144,25 @@ local function toggleHandsUp(status, animType)
 end
 
 local function playsound(entity, sound)
-    while not RequestScriptAudioBank("audiodirectory/nd_police", false) do Wait(0) end
+    -- Bounded: an audio bank that never loads -- a missing audiodirectory, or the slot
+    -- being held by something else -- used to spin this at frame rate forever, hanging
+    -- whichever thread called it (the cuff watchdog, among others) for good.
+    local giveUpAt = GetGameTimer() + 2000
+    while not RequestScriptAudioBank("audiodirectory/nd_police", false) do
+        if GetGameTimer() > giveUpAt then return end
+        Wait(50)
+    end
 
     local soundId = GetSoundId()
 
     PlaySoundFromEntity(soundId, sound, entity, "nd_police_soundset", true)
     ReleaseSoundId(soundId)
-    ReleaseNamedScriptAudioBank("audiodirectory/nd_police")
+
+    -- Let go of the bank once the sound has had time to play; releasing it in the same
+    -- frame it started can cut it off.
+    SetTimeout(2000, function()
+        ReleaseNamedScriptAudioBank("audiodirectory/nd_police")
+    end)
 end
 
 local function playAnimation(ped, dict, name)
@@ -149,7 +174,15 @@ local function disablePlayer(ped, animDict, animName)
     SetEnableHandcuffs(ped, true)
     SetCurrentPedWeapon(ped, `WEAPON_UNARMED`, true)
     DisablePlayerFiring(cache.playerId, true)
-    Wait(1000)
+
+    -- Settle before the caller checks the animation again, but give up the wait
+    -- the moment the cuffs come off. This runs inside the watchdog loop that also
+    -- notices the uncuff, and a flat Wait(1000) there meant an uncuff landing in
+    -- this window was acted on up to a second late: the suspect stood cuffed while
+    -- the officer was already taking them off, and b_uncuff then played that much
+    -- later than the a_uncuff it is supposed to pair with.
+    local settleAt = GetGameTimer() + 1000
+    while isCuffed and GetGameTimer() < settleAt do Wait(50) end
 end
 
 local function enablePlayer(ped, entity)
@@ -264,8 +297,11 @@ local function setCuffed(enabled, angle, cuffType)
             ped = cache.ped
             veh = cache.vehicle
 
+            -- (cache.seat or 0): ox_lib sets cache.seat to `false` -- not nil -- whenever
+            -- the seat is not known yet, and `false + 1` raises, which killed this whole
+            -- watchdog thread and with it the control lock on a cuffed player.
             if veh then
-                preventExitVeh = GetVehicleDoorAngleRatio(veh, cache.seat+1) < 0.2
+                preventExitVeh = GetVehicleDoorAngleRatio(veh, (cache.seat or 0)+1) < 0.2
             end
 
             if not IsEntityPlayingAnim(ped, anim.dict, anim.name, 3) then
@@ -308,14 +344,41 @@ local function normalCuffPlayer(ped, targetPed, targetPlayer, cuffType, slot)
     if targetState.gettingCuffed or targetState.isCuffing or targetState.isCuffed then return end
 
     local angle = getAngle(ped, targetPed, coords, GetEntityCoords(targetPed))
-    TriggerServerEvent("police_job:syncNormalCuff", targetPlayer, angle, cuffType, slot)
-    Wait(100)
 
+    -- Load before the handshake, not after it. Streaming a dictionary takes
+    -- anything from nothing to half a second, and doing it here put that
+    -- straight between the suspect striking their pose and the officer starting
+    -- theirs, on top of the fixed Wait(100) guess at the round trip.
     lib.requestAnimDict(dict)
+    TriggerServerEvent("police_job:syncNormalCuff", targetPlayer, angle, cuffType, slot)
+
+    -- Start when the suspect actually does. Their isCuffed arrives one hop after
+    -- they go into the cuffed pose, so waiting for it costs the officer the hop
+    -- they were already guessing at and lines the two halves up on both screens
+    -- instead of letting them drift apart by the round trip. Capped, and the
+    -- animation plays either way, so a cuff the server refuses still looks the
+    -- same as it always did.
+    local startAt = GetGameTimer() + 1500
+    while GetGameTimer() < startAt do
+        if Player(targetPlayer).state.isCuffed then break end
+        Wait(10)
+    end
+
     playAnimation(ped, dict, "a_uncuff")
     Wait(1000)
     ClearPedTasks(ped)
 end
+
+--[[
+  One length for both halves of mp_arrest_paired. cop_p2_back_left (officer) and
+  crook_p2_back_left (suspect) are one motion, but they were played for 4000 and
+  4500 ms, and the suspect's SetTimeout that ends the cuff used a third literal
+  4500. So the officer dropped out of the arrest into idle half a second before
+  the suspect stopped struggling -- while still attached behind them, because the
+  attachment only lets go when `gettingCuffed` clears, which is that timeout plus
+  a hop. Change this one value and all three stay in step.
+]]
+local AGGRESSIVE_CUFF_MS = 4500
 
 local function agressiveCuffPlayer(ped, targetPed, targetPlayer, cuffType, slot)
     local dict = "mp_arrest_paired"
@@ -328,35 +391,69 @@ local function agressiveCuffPlayer(ped, targetPed, targetPlayer, cuffType, slot)
     -- accepted the cuff. Setting it here instead meant the replicated value reached the
     -- server ahead of this event, and the server's cuffCheck -- which refuses anyone who
     -- is already cuffing -- then rejected every aggressive cuff the officer asked for.
-    TriggerServerEvent("police_job:syncAgressiveCuff", targetPlayer, "back", cuffType, slot, heading)
-    Wait(100)
 
+    -- Loaded before the handshake: see normalCuffPlayer above.
     lib.requestAnimDict(dict)
-    TaskPlayAnim(ped, dict, "cop_p2_back_left", 8.0, -8.0, 4000, 33, 0, false, false, false)
+    TriggerServerEvent("police_job:syncAgressiveCuff", targetPlayer, "back", cuffType, slot, heading)
 
     -- the server refuses the cuff when the officer is off duty, out of range, or the
     -- target is already being cuffed, and then nothing ever sets gettingCuffed. Give up
-    -- instead of spinning here forever with the officer stuck in the cuffing animation.
+    -- instead of spinning here forever. Nothing has been started yet to undo, and an
+    -- officer who is refused now plays no animation at all rather than one that gets
+    -- cut off.
     local giveUpAt = GetGameTimer() + 3000
     while not targetState.gettingCuffed do
-        if GetGameTimer() > giveUpAt then
-            if IsEntityPlayingAnim(ped, dict, "cop_p2_back_left", 3) then
-                StopAnimTask(ped, dict, "cop_p2_back_left", 2.0)
-            end
-            return
-        end
+        if GetGameTimer() > giveUpAt then return end
         targetState = Player(targetPlayer).state
         Wait(10)
     end
 
-    AttachEntityToEntity(ped, targetPed, 11816, -0.1, -0.55, 0.0, 0.0, 0.0, -20.0, false, false, false, false, 20, false)
+    --[[
+      cop_p2_back_left and crook_p2_back_left are the two halves of one motion,
+      and the attachment is what holds the officer in the place that motion
+      assumes. They used to start at different times: the animation after a fixed
+      Wait(100) plus however long the dictionary took to stream, the attachment
+      only once gettingCuffed had made the full round trip -- two hops later.
 
+      On the officer's own screen the attachment is applied locally and instantly,
+      so the pair looked right to them whatever the timing, and only the suspect
+      saw it come apart: the officer's pose reached them at one moment and the
+      officer's position at another, so the cop stood off to the side playing an
+      arrest at nothing and then snapped into place part way through it.
+
+      Start both in the same frame, once the suspect has actually struck their
+      half, so what reaches them is one coherent motion.
+    ]]
+    TaskPlayAnim(ped, dict, "cop_p2_back_left", 8.0, -8.0, AGGRESSIVE_CUFF_MS, 33, 0, false, false, false)
+
+    --[[
+      Re-assert every frame, the way the escorted suspect does in
+      client/escort.lua, and for the same reason.
+
+      This is the officer's own client, and the officer is the ped that gets
+      attached for a cuff -- the pair is keyed the other way round from an escort.
+      The owner of an attached ped is the one whose re-assert matters: it is the
+      machine that would otherwise resume sending position updates for that ped
+      and hand every other client something to dead-reckon from.
+
+      It used to assert once here and then poll at 100 ms without touching the
+      attachment again, so anything that broke it on this machine -- the arrest
+      task itself, a ragdoll, a shove -- left the officer adrift until the shared
+      250 ms loop in client/attachments.lua next came round, over and over for the
+      length of the cuff. On the officer's own screen their ped is where their own
+      camera says it is, so this was invisible to them and the suspect watched the
+      officer slide away and snap back. Every frame, as the escort does, is what
+      actually holds it.
+    ]]
     while targetState.gettingCuffed do
+        AssertPedAttachment(cache.serverId, "cuff", targetPlayer)
         targetState = Player(targetPlayer).state
-        Wait(100)
+        Wait(0)
     end
 
-    DetachEntity(ped)
+    -- true, false to match client/attachments.lua's release and every other
+    -- ped detach on this server; a bare DetachEntity(ped) leaves both flags off.
+    DetachEntity(ped, true, false)
 
     if IsEntityPlayingAnim(ped, dict, "cop_p2_back_left", 3) then
         StopAnimTask(ped, dict, "cop_p2_back_left", 2.0)
@@ -384,14 +481,30 @@ end
 local function uncuffPed(ped, cuffType)
     if not ped or not DoesEntityExist(ped) then return end
 
+    local serverId = GetPlayerServerId(NetworkGetPlayerIndexFromPed(ped))
+
+    --[[
+      mp_arresting's a_uncuff and b_uncuff are a pair: the officer's half of
+      taking the cuffs off, and the suspect's half of having them taken off.
+      setCuffed plays b_uncuff the moment the suspect is told to uncuff, and the
+      officer used to ask for that only after a_uncuff had run its full second
+      and their tasks had been cleared -- so the suspect's half started a second
+      and a network hop after the other half had already finished. The officer
+      saw their own animation play out correctly, which is why it looked fine
+      from there.
+
+      Ask first, with the dictionary already loaded, then play. The escort is
+      released before the uncuff request because the server refuses to release
+      anyone who is not cuffed, and the suspect stops being cuffed as soon as
+      they act on it.
+    ]]
     lib.requestAnimDict("mp_arresting")
+    StopEscortPlayer(serverId)
+    TriggerServerEvent("police_job:uncuffPed", serverId, cuffType)
+
     playAnimation(cache.ped, "mp_arresting", "a_uncuff")
     Wait(1000)
     ClearPedTasks(cache.ped)
-
-    local serverId = GetPlayerServerId(NetworkGetPlayerIndexFromPed(ped))
-    TriggerServerEvent("police_job:uncuffPed", serverId, cuffType)
-    StopEscortPlayer(serverId)
 end
 
 local function cuffPed(ped, cuffType, slot)
@@ -415,7 +528,7 @@ local function getTargetPed()
     return player and GetPlayerPed(player)
 end
 
-lib.callback.register("police_job:syncAgressiveCuff", function(angle, cuffType, heading)
+lib.callback.register("police_job:syncAgressiveCuff", function(angle, cuffType, heading, officerId)
     local ped = cache.ped
     local coords = GetEntityCoords(ped)
     local dict = "mp_arrest_paired"
@@ -424,26 +537,148 @@ lib.callback.register("police_job:syncAgressiveCuff", function(angle, cuffType, 
     SetEntityHeading(ped, heading)
     Wait(10)
 
-    local state = Player(cache.serverId).state
-    state:set("gettingCuffed", true, true)
-
+    -- Loaded before gettingCuffed is published, because the officer starts their
+    -- half of the pair off that flag: it has to mean "in the pose now", not "about
+    -- to stream a dictionary and then get into the pose".
     lib.requestAnimDict(dict)
-	TaskPlayAnim(ped, dict, "crook_p2_back_left", 8.0, -8.0, 4500, 33, 0, false, false, false)
 
-    SetTimeout(4500, function()
-        if escaped then return end
+    -- The officer's id rather than a bare true: every client needs to know which
+    -- officer is attached to this suspect so it can make that attachment itself,
+    -- since the game does not sync it. Everything that reads this key only tests
+    -- it for truth. See client/attachments.lua.
+    local state = Player(cache.serverId).state
+    state:set("gettingCuffed", officerId or true, true)
+    TaskPlayAnim(ped, dict, "crook_p2_back_left", 8.0, -8.0, AGGRESSIVE_CUFF_MS, 33, 0, false, false, false)
+
+    --[[
+      One outcome wins, whichever lands first.
+
+      The timeout below used to read `escaped`, which was only assigned on the line
+      after it was scheduled -- so if the skill check ever outlasted AGGRESSIVE_CUFF_MS
+      the timeout cuffed the suspect with `escaped` still false, and the check then
+      reported an escape anyway. The suspect ended up cuffed AND still flagged handsUp,
+      because the officer's server handler skips clearing handsUp when this callback
+      says they got away.
+
+      Failing the check early is deliberately left to the timeout, exactly as before:
+      the suspect stays in the struggle animation for the full AGGRESSIVE_CUFF_MS and
+      the cuffs land when the officer's half of the paired animation finishes.
+    ]]
+    local resolved = false
+
+    SetTimeout(AGGRESSIVE_CUFF_MS, function()
+        if resolved then return end
+        resolved = true
+
         state:set("gettingCuffed", false, true)
         setCuffed(true, angle, cuffType)
     end)
 
     escaped = lib.skillCheck("hard")
+
+    -- the cuffs already landed while the check was still open, so they stand
+    if resolved then return false end
+
     if escaped then
+        resolved = true
         state:set("gettingCuffed", false, true)
         StopAnimTask(ped, dict, "crook_p2_back_left", 2.0)
     end
 
     return escaped
 end)
+
+--- Every weapon the ped is carrying, holstered or in hand.
+---
+--- The search used to read GetCurrentPedWeapon, which only ever reports what is in a
+--- ped's hands -- and anybody who can be searched has already been put to WEAPON_UNARMED,
+--- by disablePlayer above when they are cuffed or by the game itself when their hands go
+--- up. So the drawn weapon was always WEAPON_UNARMED and every search came back "No
+--- weapon found". No native dumps a ped's weapons, so this walks data/searchWeapons.lua.
+---@param ped number
+---@return { label: string, ammo: number }[]
+local function listPedWeapons(ped)
+    local found = {}
+
+    if not ped or ped == 0 or not DoesEntityExist(ped) then return found end
+
+    for i = 1, #searchWeapons do
+        local weapon = searchWeapons[i]
+
+        if HasPedGotWeapon(ped, weapon.hash, false) then
+            -- a game label key resolves to the officer's own language; an add-on weapon's
+            -- plain name does not resolve and is shown as written (GetLabelText says NULL)
+            local text = GetLabelText(weapon.label)
+
+            found[#found + 1] = {
+                label = text ~= "NULL" and text or weapon.label,
+                ammo = GetAmmoInPedWeapon(ped, weapon.hash) or 0
+            }
+        end
+    end
+
+    return found
+end
+
+--- Answers the officer's search with what this player is carrying. Asked of the searched
+--- player's own client because it owns their ped, so it is the one that can see every
+--- weapon on it rather than only whatever has been synced to the officer.
+lib.callback.register("police_job:searchWeapons", function()
+    return listPedWeapons(cache.ped)
+end)
+
+--- One list out of the officer's own reading of the ped and the answer from the searched
+--- player's client, keeping the higher round count where the two disagree.
+local function mergeWeaponLists(...)
+    local byLabel = {}
+    local order = {}
+
+    for i = 1, select("#", ...) do
+        local list = select(i, ...)
+
+        if type(list) == "table" then
+            for _, weapon in ipairs(list) do
+                local label = type(weapon) == "table" and weapon.label or nil
+
+                if type(label) == "string" and label ~= "" then
+                    local ammo = math.max(0, math.floor(tonumber(weapon.ammo) or 0))
+                    local existing = byLabel[label]
+
+                    if not existing then
+                        byLabel[label] = { label = label, ammo = ammo }
+                        order[#order + 1] = label
+                    elseif ammo > existing.ammo then
+                        existing.ammo = ammo
+                    end
+                end
+            end
+        end
+    end
+
+    local merged = {}
+    for i = 1, #order do
+        merged[i] = byLabel[order[i]]
+    end
+
+    table.sort(merged, function(a, b) return a.label < b.label end)
+
+    return merged
+end
+
+local function formatWeaponList(weapons)
+    local lines = {}
+
+    for i = 1, #weapons do
+        local weapon = weapons[i]
+
+        -- melee and the carried cans report no ammo, so they get no round count
+        lines[i] = weapon.ammo > 0
+            and locale("search_weapon_line", weapon.label, weapon.ammo)
+            or locale("search_weapon_line_no_ammo", weapon.label)
+    end
+
+    return table.concat(lines, "\n")
+end
 
 --- Asks the player being searched to write down what they are carrying, and returns it
 --- to the officer. There is no inventory on this server, so the player themselves is the
@@ -536,14 +771,24 @@ lib.addKeybind({
     description = "Hands up",
     defaultKey = "X",
     onPressed = function(self)
-        if not handsUpStatus and cache.vehicle or not handsUpStatus and LocalPlayer.state.blockHandsUp or GetPedParachuteState(cache.ped) > 0 then return end
+        -- Putting hands up is refused in a vehicle or while escorting someone; taking
+        -- them back down is always allowed. (Spelled out because the single-line
+        -- version of this read as `not A and B or not A and C or D` and relied on the
+        -- reader knowing Lua's precedence.)
+        if GetPedParachuteState(cache.ped) > 0 then return end
+
+        if not handsUpStatus and (cache.vehicle or LocalPlayer.state.blockHandsUp) then return end
 
         holdingHands = true
-        local time = GetCloudTimeAsInt()
 
-        while holdingHands and GetCloudTimeAsInt()-time < 2 do Wait(0) end
+        -- GetGameTimer, not GetCloudTimeAsInt: cloud time only has one-second
+        -- resolution, so "hold X for two seconds" actually fired anywhere between 1.0s
+        -- and 2.0s depending on where inside the second the key happened to go down.
+        local startedAt = GetGameTimer()
 
-        if GetCloudTimeAsInt()-time >= 2 then
+        while holdingHands and GetGameTimer()-startedAt < HANDS_UP_HOLD_MS do Wait(50) end
+
+        if GetGameTimer()-startedAt >= HANDS_UP_HOLD_MS then
             return holdingHands and toggleHandsUp(not handsUpStatus, "huk")
         end
 
@@ -623,11 +868,6 @@ exports.ox_target:addGlobalPlayer({
             local targetPlayer = GetPlayerServerId(NetworkGetPlayerIndexFromPed(data.entity))
             if not targetPlayer or targetPlayer <= 0 then return end
 
-            -- what the game can see for itself, so a drawn weapon can't be left off the list
-            local hasWeapon, weaponHash = GetCurrentPedWeapon(data.entity, true)
-            local isArmed = hasWeapon and weaponHash ~= `WEAPON_UNARMED`
-            local ammo = isArmed and GetAmmoInPedWeapon(data.entity, weaponHash) or 0
-
             searching = true
 
             Bridge.notify({
@@ -636,18 +876,25 @@ exports.ox_target:addGlobalPlayer({
                 type = "inform"
             })
 
-            -- the server prompts the target and hands their answer back here. pcall'd
-            -- because ox_lib errors the awaiting thread if the callback ever times out.
-            local ok, items = pcall(lib.callback.await, "police_job:searchPlayer", false, targetPlayer)
+            -- the server prompts the target, collects their weapons and hands both back
+            -- here. pcall'd because ox_lib errors the awaiting thread on a timeout.
+            local ok, result = pcall(lib.callback.await, "police_job:searchPlayer", false, targetPlayer)
             searching = false
 
-            if not ok or type(items) ~= "string" then items = nil end
+            if not ok or type(result) ~= "table" then result = {} end
+
+            local items = type(result.items) == "string" and result.items or nil
+
+            -- Reading the ped here as well as asking its owner means a target who dropped,
+            -- or whose client never answered, is still searched on what this one can see.
+            local weapons = mergeWeaponLists(result.weapons, listPedWeapons(data.entity))
 
             lib.alertDialog({
                 header = locale("search_player"),
                 content = ("%s\n\n%s"):format(
                     items and locale("search_items", items) or locale("search_no_items"),
-                    isArmed and locale("search_armed", ammo) or locale("search_unarmed")
+                    #weapons > 0 and locale("search_weapons", formatWeaponList(weapons))
+                        or locale("search_unarmed")
                 ),
                 centered = true,
                 size = "md"

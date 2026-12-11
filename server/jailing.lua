@@ -4,9 +4,10 @@ local data_jail = lib.load("data.jail")
 -- src -> minutes left, also saved to the database
 local sentences = {}
 
+-- Shared with server/callsigns.lua so the two cannot drift apart; see
+-- bridge/standalone/server.lua for why the no-identifier fallback is per-source.
 local function getKey(src)
-    local discord = GetPlayerIdentifierByType(src, "discord")
-    return discord and ("discord:" .. discord) or ("license:" .. (GetPlayerIdentifierByType(src, "license") or ""))
+    return Bridge.getIdentifier(src)
 end
 
 local function hexToDiscordColor(hex)
