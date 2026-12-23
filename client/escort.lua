@@ -12,7 +12,9 @@ local IsEntityAttachedToEntity = IsEntityAttachedToEntity
 -- client/jailing.lua and server/main.lua's escort check all go by, so use that first and
 -- keep the native as a fallback (it also covers cuffed NPCs in vehicle seats).
 local function IsPedCuffed(ped)
-    if not ped or ped == 0 then return false end
+    if not ped or ped == 0 then
+        return false
+    end
 
     -- NetworkGetPlayerIndexFromPed returns a bogus index for a non-player ped, so confirm
     -- the ped really belongs to that player before trusting it. Only natives this resource
@@ -54,22 +56,30 @@ local escortMoveThread = false
 local escorting = false
 
 local function escortMoveOfPed(ped)
-    if IsPedRunning(ped) or IsPedSprinting(ped) then return "run" end
-    if IsPedWalking(ped) then return "walk" end
-    return "idle"
+    if IsPedRunning(ped) or IsPedSprinting(ped) then
+        return 'run'
+    end
+    if IsPedWalking(ped) then
+        return 'walk'
+    end
+    return 'idle'
 end
 
 local function publishEscortMove(force)
     local move = escortMoveOfPed(cache.ped)
-    if move == escortMovePublished and not force then return end
+    if move == escortMovePublished and not force then
+        return
+    end
 
     escortMovePublished = move
-    LocalPlayer.state:set("escortMove", move, true)
+    LocalPlayer.state:set('escortMove', move, true)
 end
 
 local function startEscortMove(serverId)
     escorting = serverId
-    if escortMoveThread then return end
+    if escortMoveThread then
+        return
+    end
 
     escortMoveThread = true
     CreateThread(function()
@@ -97,7 +107,7 @@ local function startEscortMove(serverId)
         escorting = false
         escortMoveThread = false
         escortMovePublished = nil
-        LocalPlayer.state:set("escortMove", nil, true)
+        LocalPlayer.state:set('escortMove', nil, true)
     end)
 end
 
@@ -105,7 +115,7 @@ function StopEscortPlayer(serverId, setIntoVeh, setIntoSeat)
     TriggerServerEvent('police_job:setPlayerEscort', serverId, false, setIntoVeh, setIntoSeat)
     LocalPlayer.state.blockHandsUp = false
     escorting = false
-    StopAnimTask(cache.ped, "amb@world_human_drinking@coffee@female@base", "base", 2.0)
+    StopAnimTask(cache.ped, 'amb@world_human_drinking@coffee@female@base', 'base', 2.0)
 end
 
 local function escortPlayer(ped, id, onlyAnim, exitVeh)
@@ -132,26 +142,40 @@ local function escortPlayer(ped, id, onlyAnim, exitVeh)
 
         if not id or id == -1 or GetPlayerPed(id) ~= ped then
             return lib.notify({
-                title = locale("escort_player"),
-                description = locale("cant_do_this"),
-                type = "error"
+                title = locale('escort_player'),
+                description = locale('cant_do_this'),
+                type = 'error',
             })
         end
 
         serverId = GetPlayerServerId(id)
         if not serverId or serverId <= 0 then
             return lib.notify({
-                title = locale("escort_player"),
-                description = locale("cant_do_this"),
-                type = "error"
+                title = locale('escort_player'),
+                description = locale('cant_do_this'),
+                type = 'error',
             })
         end
     end
 
-    lib.requestAnimDict("amb@world_human_drinking@coffee@female@base")
-    TaskPlayAnim(cache.ped, "amb@world_human_drinking@coffee@female@base", "base", 8.0, 8.0, -1, 50, 0, false, false, false)
+    lib.requestAnimDict('amb@world_human_drinking@coffee@female@base')
+    TaskPlayAnim(
+        cache.ped,
+        'amb@world_human_drinking@coffee@female@base',
+        'base',
+        8.0,
+        8.0,
+        -1,
+        50,
+        0,
+        false,
+        false,
+        false
+    )
 
-    if onlyAnim then return end
+    if onlyAnim then
+        return
+    end
 
     LocalPlayer.state.blockHandsUp = true
 
@@ -160,14 +184,18 @@ local function escortPlayer(ped, id, onlyAnim, exitVeh)
     -- Publish from here rather than when the server answers: the suspect's
     -- client needs a value to read the moment it is told to attach, and one
     -- that is already correct if the officer is walking when they grab them.
-    if starting then startEscortMove(serverId) else escorting = false end
+    if starting then
+        startEscortMove(serverId)
+    else
+        escorting = false
+    end
 
     TriggerServerEvent('police_job:setPlayerEscort', serverId, starting, false, false, exitVeh)
 end
 
 local function nearbySeatVehicleCheck(ped)
     local time = GetCloudTimeAsInt()
-    if time-lastNearbySeatCheck < 1 then
+    if time - lastNearbySeatCheck < 1 then
         return nearBySeatStatus
     end
 
@@ -181,9 +209,13 @@ local function nearbySeatVehicleCheck(ped)
 end
 
 AddEventHandler('CEventOpenDoor', function()
-    if not LocalPlayer.state.blockHandsUp then return end -- if not escorting
+    if not LocalPlayer.state.blockHandsUp then
+        return
+    end -- if not escorting
 
-    if openingDoor then return end
+    if openingDoor then
+        return
+    end
     openingDoor = true
 
     while IsPedOpeningADoor(cache.ped) do
@@ -198,91 +230,107 @@ AddEventHandler('CEventOpenDoor', function()
 end)
 
 local function canInteractRemoveFromVeh(entity, seat)
-    if not Bridge.isOnDuty() then return false end
+    if not Bridge.isOnDuty() then
+        return false
+    end
     local ped = GetPedInVehicleSeat(entity, seat)
     return DoesEntityExist(ped) and IsPedCuffed(ped) and not playerState.invBusy
 end
 
 local function onSelectRemoveFromVeh(entity, seat)
     local ped = GetPedInVehicleSeat(entity, seat)
-    if not DoesEntityExist(ped) then return end
+    if not DoesEntityExist(ped) then
+        return
+    end
     escortPlayer(ped, nil, false, true)
 end
 
 exports.ox_target:addGlobalVehicle({
     {
         -- seats: -1 driver, 0 passenger, 1 rear left, 2 rear right
-        name = "police_job:vehicleEscortExitRearLeft",
-        icon = "fa-solid fa-right-from-bracket",
-        label = locale("take_out_from_vehicle"),
+        name = 'police_job:vehicleEscortExitRearLeft',
+        icon = 'fa-solid fa-right-from-bracket',
+        label = locale('take_out_from_vehicle'),
         distance = 1.5,
-        bones = {"seat_dside_r"},
+        bones = { 'seat_dside_r' },
         canInteract = function(entity)
             return canInteractRemoveFromVeh(entity, 1)
         end,
         onSelect = function(data)
             onSelectRemoveFromVeh(data.entity, 1)
-        end
+        end,
     },
     {
-        name = "police_job:vehicleEscortExitRearRight",
-        icon = "fa-solid fa-right-from-bracket",
-        label = locale("take_out_from_vehicle"),
+        name = 'police_job:vehicleEscortExitRearRight',
+        icon = 'fa-solid fa-right-from-bracket',
+        label = locale('take_out_from_vehicle'),
         distance = 1.5,
-        bones = {"seat_pside_r"},
+        bones = { 'seat_pside_r' },
         canInteract = function(entity)
             return canInteractRemoveFromVeh(entity, 2)
         end,
         onSelect = function(data)
             onSelectRemoveFromVeh(data.entity, 2)
-        end
-    }
+        end,
+    },
 })
 
 exports.ox_target:addGlobalPlayer({
     {
         name = 'escort',
         icon = 'fas fa-hands-bound',
-        label = locale("escort_player"),
+        label = locale('escort_player'),
         distance = 1.5,
         canInteract = function(entity)
-            return Bridge.isOnDuty() and IsPedCuffed(entity) and not IsEntityAttachedToEntity(entity, cache.ped) and not playerState.invBusy
+            return Bridge.isOnDuty()
+                and IsPedCuffed(entity)
+                and not IsEntityAttachedToEntity(entity, cache.ped)
+                and not playerState.invBusy
         end,
         onSelect = function(data)
             escortPlayer(data.entity)
-        end
+        end,
     },
     {
         name = 'release',
         icon = 'fas fa-hands-bound',
-        label = locale("release_player"),
+        label = locale('release_player'),
         distance = 1.5,
         canInteract = function(entity)
-            return Bridge.isOnDuty() and IsPedCuffed(entity) and IsEntityAttachedToEntity(entity, cache.ped) and not playerState.invBusy
+            return Bridge.isOnDuty()
+                and IsPedCuffed(entity)
+                and IsEntityAttachedToEntity(entity, cache.ped)
+                and not playerState.invBusy
         end,
         onSelect = function(data)
             StopEscortPlayer(GetPlayerServerId(NetworkGetPlayerIndexFromPed(data.entity)))
-        end
+        end,
     },
     {
-        name = "police_job:vehicleEscort",
-        icon = "fa-solid fa-right-to-bracket",
-        label = locale("place_in_vehicle"),
+        name = 'police_job:vehicleEscort',
+        icon = 'fa-solid fa-right-to-bracket',
+        label = locale('place_in_vehicle'),
         distance = 1.5,
         canInteract = function(entity)
             local ped = cache.ped
-            return Bridge.isOnDuty() and IsPedCuffed(entity) and IsEntityAttachedToEntity(entity, ped) and not playerState.invBusy and nearbySeatVehicleCheck(ped)
+            return Bridge.isOnDuty()
+                and IsPedCuffed(entity)
+                and IsEntityAttachedToEntity(entity, ped)
+                and not playerState.invBusy
+                and nearbySeatVehicleCheck(ped)
         end,
         onSelect = function(data)
             local coords = GetEntityCoords(cache.ped)
             local veh = lib.getClosestVehicle(coords, 4.0, true)
-            if not DoesEntityExist(veh) or not AreAnyVehicleSeatsFree(veh) then return end
+            if not DoesEntityExist(veh) or not AreAnyVehicleSeatsFree(veh) then
+                return
+            end
 
-            local bones = {"seat_dside_r", "seat_pside_r"}
+            local bones = { 'seat_dside_r', 'seat_pside_r' }
             local closestDist = nil
             local closestSeat = nil
 
-            for i=1, #bones do
+            for i = 1, #bones do
                 local dist = #(coords - GetEntityBonePosition_2(veh, GetEntityBoneIndexByName(veh, bones[i])))
                 if (not closestDist or not closestSeat or dist < closestDist) and IsVehicleSeatFree(veh, i) then
                     closestSeat = i
@@ -297,7 +345,7 @@ exports.ox_target:addGlobalPlayer({
             end
 
             StopEscortPlayer(GetPlayerServerId(NetworkGetPlayerIndexFromPed(data.entity)), VehToNet(veh), closestSeat)
-        end
+        end,
     },
 })
 
@@ -324,7 +372,9 @@ local StopAnimTask = StopAnimTask
 --- the first value has replicated.
 local function escortMoveOf(serverId, officerPed)
     local published = Player(serverId).state.escortMove
-    if published then return published end
+    if published then
+        return published
+    end
 
     return escortMoveOfPed(officerPed)
 end
@@ -348,7 +398,9 @@ local function setEscorted(serverId, generation)
         local player = GetPlayerFromServerId(serverId)
         local ped = player > 0 and GetPlayerPed(player)
 
-        if not ped then break end
+        if not ped then
+            break
+        end
 
         -- client/attachments.lua holds the parameters and applies this on every
         -- client, which is what makes the officer see the suspect being dragged
@@ -385,7 +437,9 @@ local function setEscorted(serverId, generation)
 
     -- A superseded loop leaves the flag alone: the escort it was running is over, but
     -- the one that replaced it is not.
-    if generation ~= escortGeneration then return end
+    if generation ~= escortGeneration then
+        return
+    end
 
     playerState:set('isEscorted', false, true)
 end
@@ -402,7 +456,9 @@ AddStateBagChangeHandler('isEscorted', ('player:%s'):format(cache.serverId), fun
         StopAnimTask(cache.ped, 'anim@move_m@trash', 'run', -8.0)
     end
 
-    if value then setEscorted(value, generation) end
+    if value then
+        setEscorted(value, generation)
+    end
 end)
 
 if isEscorted then

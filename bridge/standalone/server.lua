@@ -1,13 +1,15 @@
-local config = lib.load("data.config")
+local config = lib.load('data.config')
 
 local bridge = {}
 
 function bridge.notify(src, info)
-    TriggerClientEvent("ox_lib:notify", src, info)
+    TriggerClientEvent('ox_lib:notify', src, info)
 end
 
 function bridge.hasJobs(src, groups)
-    if not groups then return false end
+    if not groups then
+        return false
+    end
     for i = 1, #groups do
         if IsPlayerAceAllowed(src, groups[i]) then
             return true
@@ -19,7 +21,9 @@ end
 -- ACE groups that get synced to clients
 local trackedGroups = {}
 local function track(list)
-    if not list then return end
+    if not list then
+        return
+    end
     for i = 1, #list do
         trackedGroups[list[i]] = true
     end
@@ -48,17 +52,21 @@ end
 ---@param src number
 ---@return string?
 function bridge.getCharacterName(src)
-    if GetResourceState("characterselector") ~= "started" then return nil end
+    if GetResourceState('characterselector') ~= 'started' then
+        return nil
+    end
 
     local ok, character = pcall(function()
         return exports.characterselector:getActiveCharacter(src)
     end)
 
-    if not ok or type(character) ~= "table" then return nil end
+    if not ok or type(character) ~= 'table' then
+        return nil
+    end
 
-    local name = ("%s %s"):format(character.firstname or "", character.lastname or ""):match("^%s*(.-)%s*$")
+    local name = ('%s %s'):format(character.firstname or '', character.lastname or ''):match('^%s*(.-)%s*$')
 
-    return name ~= "" and name or nil
+    return name ~= '' and name or nil
 end
 
 function bridge.isOnDuty(src)
@@ -77,13 +85,17 @@ end
 ---@param src number
 ---@return string
 function bridge.getIdentifier(src)
-    local discord = GetPlayerIdentifierByType(src, "discord")
-    if discord then return "discord:" .. discord end
+    local discord = GetPlayerIdentifierByType(src, 'discord')
+    if discord then
+        return 'discord:' .. discord
+    end
 
-    local license = GetPlayerIdentifierByType(src, "license")
-    if license then return "license:" .. license end
+    local license = GetPlayerIdentifierByType(src, 'license')
+    if license then
+        return 'license:' .. license
+    end
 
-    return "src:" .. tostring(src)
+    return 'src:' .. tostring(src)
 end
 
 -- clocking on is refused if the ACE check fails
@@ -93,10 +105,10 @@ function bridge.setDuty(src, status)
     end
 
     local state = Player(src).state
-    state:set("onDuty", status, true)
+    state:set('onDuty', status, true)
 
     -- optional hud resource support
-    if GetResourceState("hud") == "started" then
+    if GetResourceState('hud') == 'started' then
         pcall(function()
             if status then
                 exports.hud:setLeoDuty(src)
@@ -108,17 +120,19 @@ function bridge.setDuty(src, status)
 
     if not status then
         -- remove their blip for everyone right away
-        TriggerClientEvent("police_job:officerBlipRemove", -1, src)
+        TriggerClientEvent('police_job:officerBlipRemove', -1, src)
     end
 
     -- for other resources (logs, MDT)
-    TriggerEvent("police_job:dutyChanged", src, status == true)
+    TriggerEvent('police_job:dutyChanged', src, status == true)
 
     return true
 end
 
 local function refreshPlayer(src)
-    if not GetPlayerName(src) then return end
+    if not GetPlayerName(src) then
+        return
+    end
 
     local groupState = {}
     for i = 1, #trackedGroupList do
@@ -127,7 +141,7 @@ local function refreshPlayer(src)
     end
 
     local state = Player(src).state
-    state:set("policeGroups", groupState, true)
+    state:set('policeGroups', groupState, true)
 
     -- lost the group while on duty
     if bridge.isOnDuty(src) and not bridge.hasJobs(src, config.policeGroups) then
@@ -135,7 +149,7 @@ local function refreshPlayer(src)
     end
 end
 
-AddEventHandler("playerJoining", function()
+AddEventHandler('playerJoining', function()
     local src = source
     SetTimeout(3000, function()
         refreshPlayer(src)
@@ -160,7 +174,7 @@ CreateThread(function()
 end)
 
 -- force a refresh for one player
-exports("refreshPolicePermissions", refreshPlayer)
+exports('refreshPolicePermissions', refreshPlayer)
 
 -- exports.police_job:isOnDuty(src)
 exports('isOnDuty', function(src)

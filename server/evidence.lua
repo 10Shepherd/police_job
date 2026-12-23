@@ -1,14 +1,14 @@
-local config = lib.load("data.config")
+local config = lib.load('data.config')
 local evidence = {}
 -- [coords] = os.time() the node was first recorded, for the sweep at the bottom
 local evidenceTime = {}
 local addEvidence = {}
 local clearEvidence = {}
-local evidenceMetadata = lib.load("data.evidence")
+local evidenceMetadata = lib.load('data.evidence')
 
 local bulletText = {
-    projectile = locale("projectile_from"),
-    casing = locale("casing_from"),
+    projectile = locale('projectile_from'),
+    casing = locale('casing_from'),
 }
 
 CreateThread(function()
@@ -37,27 +37,41 @@ local maxNodeDistance = 100.0 -- casings land within 5m, projectiles within the 
 -- coords: vector3 world position, or vector4 offset from an entity (w = net id)
 local function isValidNode(coords, items, pedCoords)
     local coordsType = type(coords)
-    if coordsType ~= "vector3" and coordsType ~= "vector4" then return false end
-    if type(items) ~= "table" then return false end
+    if coordsType ~= 'vector3' and coordsType ~= 'vector4' then
+        return false
+    end
+    if type(items) ~= 'table' then
+        return false
+    end
 
     for item, ammo in pairs(items) do
-        if not bulletText[item] or type(ammo) ~= "table" then return false end
+        if not bulletText[item] or type(ammo) ~= 'table' then
+            return false
+        end
 
         for ammoType, count in pairs(ammo) do
-            if not evidenceMetadata[ammoType] or type(count) ~= "number" then return false end
+            if not evidenceMetadata[ammoType] or type(count) ~= 'number' then
+                return false
+            end
         end
     end
 
-    if coordsType == "vector3" then
-        if #(pedCoords - coords) > maxNodeDistance then return false end
+    if coordsType == 'vector3' then
+        if #(pedCoords - coords) > maxNodeDistance then
+            return false
+        end
     else
         -- vector4 is an offset from the entity whose net id is in w. Only the vector3
         -- case used to be distance-checked, so a client could attach evidence to any
         -- networked entity anywhere on the map. The entity's own position is close
         -- enough for a 100m gate (the offset is at most a vehicle's length).
         local entity = NetworkGetEntityFromNetworkId(coords.w)
-        if entity == 0 or not DoesEntityExist(entity) then return false end
-        if #(pedCoords - GetEntityCoords(entity)) > maxNodeDistance then return false end
+        if entity == 0 or not DoesEntityExist(entity) then
+            return false
+        end
+        if #(pedCoords - GetEntityCoords(entity)) > maxNodeDistance then
+            return false
+        end
     end
 
     return true
@@ -65,7 +79,9 @@ end
 
 RegisterServerEvent('police_job:distributeEvidence', function(nodes)
     local src = source
-    if type(nodes) ~= "table" then return end
+    if type(nodes) ~= 'table' then
+        return
+    end
 
     local state = Player(src).state
     state.lastShot = os.time()
@@ -79,8 +95,12 @@ RegisterServerEvent('police_job:distributeEvidence', function(nodes)
     local accepted = 0
 
     for coords, items in pairs(nodes) do
-        if accepted >= maxNodesPerUpdate then break end
-        if not isValidNode(coords, items, pedCoords) then goto continue end
+        if accepted >= maxNodesPerUpdate then
+            break
+        end
+        if not isValidNode(coords, items, pedCoords) then
+            goto continue
+        end
         accepted = accepted + 1
 
         if evidence[coords] then
@@ -99,7 +119,9 @@ end)
 local function resolveNodeCoords(node)
     if node.w then
         local entity = NetworkGetEntityFromNetworkId(node.w)
-        if entity == 0 or not DoesEntityExist(entity) then return nil end
+        if entity == 0 or not DoesEntityExist(entity) then
+            return nil
+        end
 
         -- GetOffsetFromEntityInWorldCoords is a CLIENT native and does not exist in the
         -- server runtime, so collecting evidence that was attached to an entity used to
@@ -113,11 +135,7 @@ local function resolveNodeCoords(node)
         local heading = math.rad(GetEntityHeading(entity))
         local sin, cos = math.sin(heading), math.cos(heading)
 
-        return vector3(
-            pos.x + node.x * cos - node.y * sin,
-            pos.y + node.x * sin + node.y * cos,
-            pos.z + node.z
-        )
+        return vector3(pos.x + node.x * cos - node.y * sin, pos.y + node.x * sin + node.y * cos, pos.z + node.z)
     end
     return node
 end
@@ -125,7 +143,9 @@ end
 -- no inventory, so notify and trigger police_job:evidenceCollected
 RegisterServerEvent('police_job:collectEvidence', function(nodes)
     local src = source
-    if type(nodes) ~= "table" or not Bridge.isOnDuty(src) then return end
+    if type(nodes) ~= 'table' or not Bridge.isOnDuty(src) then
+        return
+    end
 
     local pedCoords = GetEntityCoords(GetPlayerPed(src))
     local items = {}
@@ -133,11 +153,17 @@ RegisterServerEvent('police_job:collectEvidence', function(nodes)
     for i = 1, #nodes do
         local coords = nodes[i]
         local coordsType = type(coords)
-        if coordsType ~= "vector3" and coordsType ~= "vector4" then goto continue end
-        if not evidence[coords] then goto continue end
+        if coordsType ~= 'vector3' and coordsType ~= 'vector4' then
+            goto continue
+        end
+        if not evidence[coords] then
+            goto continue
+        end
 
         local worldCoords = resolveNodeCoords(coords)
-        if not worldCoords or #(pedCoords - worldCoords) > 3.0 then goto continue end
+        if not worldCoords or #(pedCoords - worldCoords) > 3.0 then
+            goto continue
+        end
 
         lib.table.merge(items, evidence[coords])
 
@@ -156,16 +182,18 @@ RegisterServerEvent('police_job:collectEvidence', function(nodes)
             foundAny = true
             local info = evidenceMetadata[ammoType]
             local label = info and bulletText[item]:format(info.label) or item
-            found[#found + 1] = ("%s x%d"):format(label, count)
+            found[#found + 1] = ('%s x%d'):format(label, count)
             TriggerEvent('police_job:evidenceCollected', src, item, ammoType, count)
         end
     end
 
-    if not foundAny then return end
+    if not foundAny then
+        return
+    end
     Bridge.notify(src, {
         type = 'success',
-        title = locale("evidence_collected"),
-        description = table.concat(found, ", ")
+        title = locale('evidence_collected'),
+        description = table.concat(found, ', '),
     })
 end)
 

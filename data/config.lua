@@ -1,18 +1,18 @@
 return {
     -- ACE groups that count as police
     policeGroups = {
-        "group.leo",
-        "group.leoc",
-        "group.leohc",
-        "group.management",
+        'group.leo',
+        'group.leoc',
+        'group.leohc',
+        'group.management',
     },
 
     -- command to toggle duty from anywhere
-    dutyCommand = "policeduty",
+    dutyCommand = 'policeduty',
 
     -- ACE groups allowed to use /jail and /unjail
-    jailCommandGroups = { "group.admin" },
-    unjailCommandGroups = { "group.admin" },
+    jailCommandGroups = { 'group.admin' },
+    unjailCommandGroups = { 'group.admin' },
 
     clearGSR = 20, -- time in minutes
     clearGSRinWater = 2, -- minutes
@@ -34,5 +34,5 @@ return {
     -- seconds (7200 = 2 hours). Uncollected evidence used to be kept for the whole
     -- uptime of the server and re-sent in full to every joining client, one ox_target
     -- zone per node. 0 restores that -- nothing expires.
-    evidenceTTL = 7200
+    evidenceTTL = 7200,
 }

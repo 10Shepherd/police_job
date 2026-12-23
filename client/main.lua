@@ -1,5 +1,5 @@
-Config = lib.load("data.config")
-local weaponAmmoMap = lib.load("data.weaponAmmo")
+Config = lib.load('data.config')
+local weaponAmmoMap = lib.load('data.weaponAmmo')
 
 --[[
   Shot detection, for the GSR test (client/gsr.lua) and for casings and projectiles
@@ -41,7 +41,7 @@ CreateThread(function()
             end
 
             if (lastAmmo and ammo < lastAmmo) or (shooting and not wasShooting) then
-                TriggerEvent("police_job:playerJustShot", { weapon = weapon, ammo = ammoType })
+                TriggerEvent('police_job:playerJustShot', { weapon = weapon, ammo = ammoType })
             end
 
             lastAmmo = ammo
@@ -56,8 +56,10 @@ CreateThread(function()
 end)
 
 -- clear old state on start
-AddEventHandler("onClientResourceStart", function(resource)
-    if resource ~= cache.resource then return end
+AddEventHandler('onClientResourceStart', function(resource)
+    if resource ~= cache.resource then
+        return
+    end
     LocalPlayer.state:set('isCuffed', false, true)
     LocalPlayer.state:set('isEscorted', false, true)
     -- these two are only ever true for the few seconds an aggressive cuff takes, so a
@@ -85,8 +87,8 @@ end
 
 exports.ox_target:addGlobalVehicle({
     {
-        icon = "fa-solid fa-car-side",
-        label = locale("impound_vehicle"),
+        icon = 'fa-solid fa-car-side',
+        label = locale('impound_vehicle'),
         distance = 1.5,
         canInteract = function()
             return Bridge.isOnDuty()
@@ -97,25 +99,27 @@ exports.ox_target:addGlobalVehicle({
             -- occupant of the vehicle streamed in.
             if playerInVehicle(data.entity) then
                 return Bridge.notify({
-                    title = locale("impound_vehicle"),
-                    description = locale("player_in_vehicle"),
-                    type = "error"
+                    title = locale('impound_vehicle'),
+                    description = locale('player_in_vehicle'),
+                    type = 'error',
                 })
             end
 
             local alert = lib.alertDialog({
-                header = locale("impound_vehicle"),
-                content = locale("impound_vehicle_alert", Config.defaultImpoundPrice),
+                header = locale('impound_vehicle'),
+                content = locale('impound_vehicle_alert', Config.defaultImpoundPrice),
                 centered = true,
-                cancel = true
+                cancel = true,
             })
 
-            if alert ~= "confirm" then return end
+            if alert ~= 'confirm' then
+                return
+            end
 
             -- No price is sent. The server reads defaultImpoundPrice for itself, so a
             -- client cannot name the reclaim price, and there is nothing for the officer
             -- to fill in either -- straight from the target option to this confirmation.
-            TriggerServerEvent("police_job:impoundVehicle", VehToNet(data.entity))
-        end
-    }
+            TriggerServerEvent('police_job:impoundVehicle', VehToNet(data.entity))
+        end,
+    },
 })

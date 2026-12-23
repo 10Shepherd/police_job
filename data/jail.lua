@@ -31,13 +31,13 @@ return {
             vec3(1829.5999755859, 2703.3500976562, 60.0),
             vec3(1834.6999511719, 2688.8000488281, 60.0),
             vec3(1809.75, 2621.0, 60.0),
-        }
+        },
     },
 
     -- discord jail log
     discord = {
         enabled = false,
-        color = "#2b2d31",
-        webhook = "https://discord.com/api/webhooks/add-your-own-webhook-here"
-    }
+        color = '#2b2d31',
+        webhook = 'https://discord.com/api/webhooks/add-your-own-webhook-here',
+    },
 }

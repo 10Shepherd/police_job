@@ -1,10 +1,10 @@
-local data = lib.load("data.officerBlips")
+local data = lib.load('data.officerBlips')
 
 -- blips for on-duty EMS, only used if ambulance_job is running
 local emsData = {
     sprites = { foot = 1, car = 56, bike = 225, heli = 64 },
     color = 8, -- pink
-    shortRange = true -- mirrors the other job's data file
+    shortRange = true, -- mirrors the other job's data file
 }
 
 -- A snapshot only arrives every data.interval seconds, so moving the blip once per
@@ -38,7 +38,9 @@ local lastMedics = {}
 
 local function removeUnit(tracker, id)
     local unit = tracker.units[id]
-    if not unit then return end
+    if not unit then
+        return
+    end
 
     if unit.blip and DoesBlipExist(unit.blip) then
         RemoveBlip(unit.blip)
@@ -84,11 +86,17 @@ local function applySnapshot(tracker, snapshot, skip)
 
             if not unit then
                 unit = {
-                    x = coords.x, y = coords.y, z = coords.z,
-                    fromX = coords.x, fromY = coords.y, fromZ = coords.z,
-                    toX = coords.x, toY = coords.y, toZ = coords.z,
+                    x = coords.x,
+                    y = coords.y,
+                    z = coords.z,
+                    fromX = coords.x,
+                    fromY = coords.y,
+                    fromZ = coords.z,
+                    toX = coords.x,
+                    toY = coords.y,
+                    toZ = coords.z,
                     startedAt = now,
-                    duration = 0
+                    duration = 0,
                 }
 
                 tracker.units[id] = unit
@@ -114,10 +122,14 @@ end
 
 local function pedForUnit(id)
     local player = GetPlayerFromServerId(id)
-    if player == -1 then return nil end
+    if player == -1 then
+        return nil
+    end
 
     local ped = GetPlayerPed(player)
-    if ped == 0 or not DoesEntityExist(ped) then return nil end
+    if ped == 0 or not DoesEntityExist(ped) then
+        return nil
+    end
 
     return ped
 end
@@ -128,13 +140,19 @@ end
 --- rather than at the next snapshot.
 local function pedCategory(ped)
     local veh = GetVehiclePedIsIn(ped, false)
-    if veh == 0 then return "foot" end
+    if veh == 0 then
+        return 'foot'
+    end
 
     local class = GetVehicleClass(veh)
-    if class == 8 or class == 13 then return "bike" end
-    if class == 15 then return "heli" end
+    if class == 8 or class == 13 then
+        return 'bike'
+    end
+    if class == 15 then
+        return 'heli'
+    end
 
-    return "car"
+    return 'car'
 end
 
 --- Draws one tracker's units at their position for this frame. Returns whether it had any.
@@ -162,7 +180,11 @@ local function drawUnits(tracker, now)
             category = pedCategory(ped)
         elseif unit.duration > 0 then
             local t = (now - unit.startedAt) / unit.duration
-            if t < 0 then t = 0 elseif t > 1 then t = 1 end
+            if t < 0 then
+                t = 0
+            elseif t > 1 then
+                t = 1
+            end
 
             unit.x = unit.fromX + (unit.toX - unit.fromX) * t
             unit.y = unit.fromY + (unit.toY - unit.fromY) * t
@@ -197,11 +219,11 @@ local function drawUnits(tracker, now)
             unit.sprite = sprite
         end
 
-        local label = unit.label or ""
+        local label = unit.label or ''
 
         -- set the name again in case the callsign changed
         if unit.name ~= label then
-            BeginTextCommandSetBlipName("STRING")
+            BeginTextCommandSetBlipName('STRING')
             AddTextComponentString(label)
             EndTextCommandSetBlipName(blip)
             unit.name = label
@@ -244,22 +266,24 @@ CreateThread(function()
         local now = GetGameTimer()
         local drew = drawUnits(police, now)
 
-        if drawUnits(ems, now) then drew = true end
+        if drawUnits(ems, now) then
+            drew = true
+        end
 
         -- idle cheaply while there is nothing on the map
         Wait(drew and 0 or 500)
     end
 end)
 
-RegisterNetEvent("police_job:officerBlips", function(snapshot)
-    lastOfficers = type(snapshot) == "table" and snapshot or {}
+RegisterNetEvent('police_job:officerBlips', function(snapshot)
+    lastOfficers = type(snapshot) == 'table' and snapshot or {}
     markSnapshot(police)
     render()
 end)
 
 -- EMS blips
-RegisterNetEvent("ambulance_job:emsBlips", function(snapshot)
-    lastMedics = type(snapshot) == "table" and snapshot or {}
+RegisterNetEvent('ambulance_job:emsBlips', function(snapshot)
+    lastMedics = type(snapshot) == 'table' and snapshot or {}
     markSnapshot(ems)
     render()
 end)
@@ -267,7 +291,7 @@ end)
 --- Drops an officer as soon as they go off duty instead of waiting for the next snapshot
 --- to prune them. Taken out of the cached snapshot too, or the next render would put the
 --- blip straight back.
-RegisterNetEvent("police_job:officerBlipRemove", function(id)
+RegisterNetEvent('police_job:officerBlipRemove', function(id)
     for i = 1, #lastOfficers do
         if lastOfficers[i].id == id then
             table.remove(lastOfficers, i)
@@ -289,8 +313,10 @@ AddStateBagChangeHandler('onDuty', ('player:%s'):format(cache.serverId), functio
     render()
 end)
 
-AddEventHandler("onResourceStop", function(resource)
-    if resource ~= cache.resource then return end
+AddEventHandler('onResourceStop', function(resource)
+    if resource ~= cache.resource then
+        return
+    end
     removeAllUnits(police)
     removeAllUnits(ems)
 end)

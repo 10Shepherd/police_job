@@ -1,7 +1,7 @@
 local createdEvidence = {}
 local glm = require 'glm'
 local evidence = {}
-local evidenceMetadata = lib.load("data.evidence")
+local evidenceMetadata = lib.load('data.evidence')
 
 CreateThread(function()
     while true do
@@ -16,10 +16,11 @@ CreateThread(function()
 end)
 
 AddEventHandler('onClientResourceStart', function(resourceName)
-    if resourceName ~= cache.resource then return end
+    if resourceName ~= cache.resource then
+        return
+    end
     TriggerServerEvent('police_job:requestEvidenceSync')
 end)
-
 
 local function createNode(ammo, item, coords, entity)
     if entity then
@@ -31,8 +32,8 @@ local function createNode(ammo, item, coords, entity)
 
     local entry = {
         [item] = {
-            [ammo] = 1
-        }
+            [ammo] = 1,
+        },
     }
 
     if createdEvidence[coords] then
@@ -44,7 +45,9 @@ end
 
 local function startPedShooting(ammo)
     local hit, entityHit, endCoords = lib.raycast.cam(tonumber('000111111', 2), 7, 50)
-    if not hit then goto skip end
+    if not hit then
+        goto skip
+    end
 
     local evidenceInfo = evidenceMetadata[ammo]
     if not evidenceInfo then
@@ -62,12 +65,15 @@ local function startPedShooting(ammo)
     Wait(100)
     ::next::
 
-    if not evidenceInfo.casing then goto skip end
+    if not evidenceInfo.casing then
+        goto skip
+    end
 
     local pedCoords = GetEntityCoords(cache.ped)
     local direction = math.rad(math.random(360))
     local magnitude = math.random(100) / 20
-    local coords = vec3(pedCoords.x + math.sin(direction) * magnitude, pedCoords.y + math.cos(direction) * magnitude, pedCoords.z)
+    local coords =
+        vec3(pedCoords.x + math.sin(direction) * magnitude, pedCoords.y + math.cos(direction) * magnitude, pedCoords.z)
     local success, impactZ = GetGroundZFor_3dCoord(coords.x, coords.y, coords.z, true)
 
     if success then
@@ -77,7 +83,7 @@ local function startPedShooting(ammo)
     ::skip::
 end
 
-AddEventHandler("police_job:playerJustShot", function(weaponData)
+AddEventHandler('police_job:playerJustShot', function(weaponData)
     local ammo = weaponData?.ammo
     return ammo and startPedShooting(ammo)
 end)
@@ -105,7 +111,7 @@ RegisterNetEvent('police_job:updateEvidence', function(addEvidence, clearEvidenc
                     {
                         name = ('evidence_%s'):format(coords),
                         icon = 'fa-solid fa-magnifying-glass',
-                        label = locale("collect_evidence"),
+                        label = locale('collect_evidence'),
                         offsetSize = 1 / 2 ^ 3,
                         absoluteOffset = true,
                         offset = coords.w and coords.xyz,
@@ -114,16 +120,30 @@ RegisterNetEvent('police_job:updateEvidence', function(addEvidence, clearEvidenc
                             local targetCoords = data.coords
 
                             for k in pairs(evidence) do
-                                if #(targetCoords - (k.w and GetOffsetFromEntityInWorldCoords(NetworkGetEntityFromNetworkId(k.w), k.x, k.y, k.z) or k)) < 1 then
+                                if
+                                    #(
+                                        targetCoords
+                                        - (
+                                            k.w
+                                                and GetOffsetFromEntityInWorldCoords(
+                                                    NetworkGetEntityFromNetworkId(k.w),
+                                                    k.x,
+                                                    k.y,
+                                                    k.z
+                                                )
+                                            or k
+                                        )
+                                    ) < 1
+                                then
                                     removeNode(k)
                                     nodes[#nodes + 1] = k
                                 end
                             end
 
                             TriggerServerEvent('police_job:collectEvidence', nodes)
-                        end
-                    }
-                }
+                        end,
+                    },
+                },
             }
 
             if coords.w then

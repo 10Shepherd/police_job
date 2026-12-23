@@ -6,9 +6,13 @@ end
 
 -- groups: array of ACE group strings, checked against the synced policeGroups state bag
 function bridge.hasGroup(groups)
-    if not groups then return false end
+    if not groups then
+        return false
+    end
     local groupState = LocalPlayer.state.policeGroups
-    if not groupState then return false end
+    if not groupState then
+        return false
+    end
     for i = 1, #groups do
         if groupState[groups[i]] then
             return true

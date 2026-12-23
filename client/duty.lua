@@ -1,12 +1,12 @@
-local config = lib.load("data.config")
-local data_dutyPeds = lib.load("data.dutyPeds")
+local config = lib.load('data.config')
+local data_dutyPeds = lib.load('data.dutyPeds')
 local spawnedPeds = {}
 
 -- works from anywhere, the server does the permission check
 RegisterCommand(config.dutyCommand, function()
-    TriggerServerEvent("police_job:toggleDuty")
+    TriggerServerEvent('police_job:toggleDuty')
 end, false)
-TriggerEvent("chat:addSuggestion", "/" .. config.dutyCommand, "Toggle police duty from anywhere.")
+TriggerEvent('chat:addSuggestion', '/' .. config.dutyCommand, 'Toggle police duty from anywhere.')
 
 local function createDutyPed(info)
     lib.requestModel(info.model)
@@ -31,24 +31,26 @@ CreateThread(function()
 
         exports.ox_target:addLocalEntity(ped, {
             {
-                name = "police_job:toggleDuty",
-                icon = "fa-solid fa-right-left",
-                label = locale("toggle_duty"),
+                name = 'police_job:toggleDuty',
+                icon = 'fa-solid fa-right-left',
+                label = locale('toggle_duty'),
                 distance = 2.0,
                 -- only shown to players with a police group
                 canInteract = function()
                     return Bridge.hasGroup(Config.policeGroups)
                 end,
                 onSelect = function()
-                    TriggerServerEvent("police_job:toggleDuty")
-                end
-            }
+                    TriggerServerEvent('police_job:toggleDuty')
+                end,
+            },
         })
     end
 end)
 
-AddEventHandler("onResourceStop", function(resource)
-    if resource ~= cache.resource then return end
+AddEventHandler('onResourceStop', function(resource)
+    if resource ~= cache.resource then
+        return
+    end
     for i = 1, #spawnedPeds do
         if DoesEntityExist(spawnedPeds[i]) then
             DeleteEntity(spawnedPeds[i])

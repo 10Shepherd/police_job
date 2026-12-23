@@ -9,26 +9,26 @@ description 'Standalone police job'
 version '1.0.0'
 
 files {
-    "audiodata/nd_police.dat54.rel",
-    "audiodirectory/nd_police.awc",
-    "data/**",
-    "bridge/**/client.lua",
-    "locales/*.json"
+    'audiodata/nd_police.dat54.rel',
+    'audiodirectory/nd_police.awc',
+    'data/**',
+    'bridge/**/client.lua',
+    'locales/*.json',
 }
 
-data_file "DLC_ITYP_REQUEST" "stream/cuffs_main.ytyp"
-data_file "AUDIO_WAVEPACK" "audiodirectory"
-data_file "AUDIO_SOUNDDATA" "audiodata/nd_police.dat"
+data_file 'DLC_ITYP_REQUEST' 'stream/cuffs_main.ytyp'
+data_file 'AUDIO_WAVEPACK' 'audiodirectory'
+data_file 'AUDIO_SOUNDDATA' 'audiodata/nd_police.dat'
 
 dependencies {
-    "ox_target",
-    "ox_lib",
-    "oxmysql"
+    'ox_target',
+    'ox_lib',
+    'oxmysql',
 }
 
 shared_scripts {
-    "@ox_lib/init.lua",
-    "shared/bridge.lua"
+    '@ox_lib/init.lua',
+    'shared/bridge.lua',
 }
 
 server_scripts {
@@ -38,7 +38,7 @@ server_scripts {
     'server/duty.lua',
     'server/callsigns.lua',
     'server/officerBlips.lua',
-    'server/jailing.lua'
+    'server/jailing.lua',
 }
 
 client_scripts {
@@ -50,5 +50,5 @@ client_scripts {
     'client/duty.lua',
     'client/callsigns.lua',
     'client/officerBlips.lua',
-    'client/jailing.lua'
+    'client/jailing.lua',
 }
